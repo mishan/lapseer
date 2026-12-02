@@ -36,16 +36,18 @@
     "src"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
-    "typecheck": "tsc",
+    "build": "tsc -p tsconfig.build.json && vite build web",
+    "prepack": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc && tsc -p web",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "web": "vite web",
+    "web:build": "vite build web"
   },
   "dependencies": {
     "ac-ai-line": "^0.1.1",
@@ -55,6 +57,7 @@
     "@biomejs/biome": "2.5.10",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "vite": "^8.3.4"
   }
 }

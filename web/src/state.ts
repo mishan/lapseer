@@ -1,0 +1,119 @@
+/**
+ * The page's state and every way it changes, as one pure function, so what
+ * the page shows can be checked against what was asked without a browser.
+ * The page turns clicks, picks and worker replies into events, and carries
+ * out the effects this returns.
+ */
+
+import type { Plan, PlanOptions } from "../../src/plan.js"
+
+/** What a run is of: a result belongs to exactly these. */
+export interface Inputs {
+  car: string
+  track: string
+  options: PlanOptions
+}
+
+export type Run =
+  | { kind: "idle" }
+  | { kind: "running"; job: number; inputs: Inputs }
+  | { kind: "found"; job: number; inputs: Inputs; plan: Plan }
+  | { kind: "failed"; job: number; inputs: Inputs; refused: boolean; message: string }
+
+export interface State {
+  car?: string
+  track?: string
+  options: PlanOptions
+  /** The last job started; a reply to any other is stale. */
+  job: number
+  run: Run
+}
+
+export type Event =
+  | { kind: "car"; name: string }
+  | { kind: "track"; name: string }
+  | { kind: "options"; options: PlanOptions }
+  | { kind: "start" }
+  | { kind: "cancel" }
+  | {
+      kind: "reply"
+      job: number
+      inputs: Inputs
+      result: { ok: true; plan: Plan } | { ok: false; refused: boolean; message: string }
+    }
+
+/** What the page must do: start the worker on a job, or stop the one running. */
+export type Effect = { kind: "start"; job: number; inputs: Inputs } | { kind: "stop" }
+
+export const initial: State = { options: {}, job: 0, run: { kind: "idle" } }
+
+export function update(state: State, event: Event): { state: State; effects: Effect[] } {
+  const stop: Effect[] = state.run.kind === "running" ? [{ kind: "stop" }] : []
+  switch (event.kind) {
+    case "car":
+    case "track":
+    case "options": {
+      const next: State = {
+        ...state,
+        ...(event.kind === "car" ? { car: event.name } : {}),
+        ...(event.kind === "track" ? { track: event.name } : {}),
+        ...(event.kind === "options" ? { options: event.options } : {}),
+        // A result shown for a choice no longer selected would be a lie.
+        run: { kind: "idle" },
+      }
+      return { state: next, effects: stop }
+    }
+    case "start": {
+      if (state.car === undefined || state.track === undefined) return { state, effects: [] }
+      const job = state.job + 1
+      const inputs: Inputs = { car: state.car, track: state.track, options: state.options }
+      return {
+        state: { ...state, job, run: { kind: "running", job, inputs } },
+        effects: [...stop, { kind: "start", job, inputs }],
+      }
+    }
+    case "cancel":
+      return { state: { ...state, run: { kind: "idle" } }, effects: stop }
+    case "reply": {
+      const run = state.run
+      if (run.kind !== "running" || event.job !== run.job) return { state, effects: [] }
+      // The worker answers for the inputs it was given, which must be these.
+      const { inputs } = run
+      if (!same(event.inputs, inputs))
+        return {
+          state: {
+            ...state,
+            run: {
+              kind: "failed",
+              job: run.job,
+              inputs,
+              refused: false,
+              message: "the search answered for another choice",
+            },
+          },
+          effects: [],
+        }
+      const done: Run = event.result.ok
+        ? { kind: "found", job: run.job, inputs, plan: event.result.plan }
+        : {
+            kind: "failed",
+            job: run.job,
+            inputs,
+            refused: event.result.refused,
+            message: event.result.message,
+          }
+      return { state: { ...state, run: done }, effects: [] }
+    }
+  }
+}
+
+/** The inputs the page's choices make now, or none until both are chosen. */
+export function current(state: State): Inputs | undefined {
+  return state.car === undefined || state.track === undefined
+    ? undefined
+    : { car: state.car, track: state.track, options: state.options }
+}
+
+function same(a: Inputs, b: Inputs): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}

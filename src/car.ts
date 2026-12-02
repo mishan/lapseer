@@ -9,7 +9,7 @@
  * setup nobody would question.
  */
 
-import { latin1, parseIni } from "ac-cardata/core"
+import { latin1, parseIni, readAcd } from "ac-cardata/core"
 
 /** A car whose data can't be simulated, named with the car and the file. */
 export class CarDataError extends Error {
@@ -158,6 +158,28 @@ export interface Car {
   abs: boolean
   /** What was read one way where the game's reading isn't known. */
   warnings: string[]
+}
+
+/**
+ * A car from its `data.acd`, which opens with the car folder's own name: the
+ * game reads the archive when there is one, which is why unpacking a car to
+ * edit it means deleting the archive.
+ */
+export function carFromArchive(name: string, acd: Uint8Array): Car {
+  let files: Map<string, Uint8Array> = new Map()
+  try {
+    files = readAcd(acd, name)
+  } catch (e) {
+    throw new CarDataError(`${name}: data.acd: ${reason(e)}`)
+  }
+  // The archive's key is the folder's name; under another name every byte
+  // decodes, wrongly, so check the result reads as an ini at all.
+  const carIni = [...files].find(([n]) => n.toLowerCase() === "car.ini")?.[1]
+  if (!carIni || !latin1(carIni).includes("[BASIC]"))
+    throw new CarDataError(
+      `${name}: data.acd has no car.ini, or doesn't open with this folder's name; the folder must be named as the game names the car`,
+    )
+  return carFromFiles(name, files)
 }
 
 export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array>): Car {
