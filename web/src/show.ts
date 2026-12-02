@@ -1,0 +1,52 @@
+/** A plan as a driver reads it: each setting by the name the setup screen gives it. */
+
+import type { Plan } from "../../src/plan.js"
+
+export interface Row {
+  setting: string
+  value: string
+  /** Seconds a lap this choice gains over the car's own; none for fuel. */
+  worth?: number
+}
+
+const ratio = (r: number | undefined) => (r === undefined ? "" : ` (${r.toFixed(3)})`)
+
+export function rows(p: Plan): Row[] {
+  const out: Row[] = []
+  const worth = (key: string) => (p.worth[key] === undefined ? {} : { worth: p.worth[key] })
+  if (p.gearSet !== undefined)
+    out.push({ setting: "Gear set", value: `set ${p.gearSet}`, ...worth("gearSet") })
+  const ordered = Object.entries(p.values).sort(
+    ([a], [b]) => order(a) - order(b) || a.localeCompare(b, "en", { numeric: true }),
+  )
+  for (const [key, value] of ordered) {
+    const gear = /^GEAR_(\d+)$/.exec(key)
+    const wing = /^WING_(\d+)$/.exec(key)
+    const row = gear
+      ? {
+          setting: `Gear ${gear[1]}`,
+          value: `choice ${value}${ratio(p.ratios.gears[Number(gear[1]) - 1])}`,
+        }
+      : key === "FINAL_GEAR_RATIO"
+        ? { setting: "Final drive", value: `choice ${value}${ratio(p.ratios.final)}` }
+        : key === "FRONT_BIAS"
+          ? { setting: "Brake balance", value: `${value}% front` }
+          : key === "FUEL"
+            ? { setting: "Fuel", value: `${value} L` }
+            : wing
+              ? { setting: `Wing ${wing[1]}`, value: `${value}` }
+              : { setting: key, value: `${value}` }
+    out.push({ ...row, ...(key === "FUEL" ? {} : worth(key)) })
+  }
+  return out
+}
+
+/** Gearing first, as the setup screen lists it, then brakes, wings, fuel. */
+function order(key: string): number {
+  if (/^GEAR_/.test(key)) return 0
+  if (key === "FINAL_GEAR_RATIO") return 1
+  if (key === "FRONT_BIAS") return 2
+  if (/^WING_/.test(key)) return 3
+  if (key === "FUEL") return 5
+  return 4
+}

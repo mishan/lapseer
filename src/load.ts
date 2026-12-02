@@ -5,8 +5,7 @@
 
 import { readdir, readFile, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { latin1, readAcd } from "ac-cardata/core"
-import { type Car, CarDataError, carFromFiles } from "./car.js"
+import { type Car, CarDataError, carFromArchive, carFromFiles } from "./car.js"
 import { type LapTrack, trackFromLine } from "./track.js"
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -27,22 +26,7 @@ export async function loadCar(carDir: string): Promise<Car> {
   const acd = await readFile(join(carDir, "data.acd")).catch((e) =>
     absent(e) ? undefined : refuse("data.acd can't be read", e),
   )
-  if (acd) {
-    let files: Map<string, Uint8Array> = new Map()
-    try {
-      files = readAcd(acd, name)
-    } catch (e) {
-      refuse("data.acd", e)
-    }
-    // The archive's key is the folder's name; under another name every byte
-    // decodes, wrongly, so check the result reads as an ini at all.
-    const carIni = [...files].find(([n]) => n.toLowerCase() === "car.ini")?.[1]
-    if (!carIni || !latin1(carIni).includes("[BASIC]"))
-      refuse(
-        "data.acd has no car.ini, or doesn't open with this folder's name; the folder must be named as the game names the car",
-      )
-    return carFromFiles(name, files)
-  }
+  if (acd) return carFromArchive(name, acd)
   const dataDir = join(carDir, "data")
   const names = await readdir(dataDir).catch((e) =>
     absent(e) ? [] : refuse("data/ can't be read", e),
