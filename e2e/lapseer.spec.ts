@@ -1,24 +1,67 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { expect, type Page, test } from "@playwright/test"
 
 import { lap } from "../web/src/show.js"
 import { content, expected } from "./fixtures.js"
 
 const at = content()
+// At exit, not afterAll: a test worker can come back to this file after an afterAll.
+process.on("exit", () => rmSync(at.root, { recursive: true, force: true }))
+
+interface Probe {
+  workers: number
+  urls: string[]
+  posts: number
+  terminated: number
+  /** Reads of picked files started, and finished. */
+  reads: number
+  read: number
+  texts: number
+  text: number
+  readDelay: number
+  readFail: boolean
+  textDelay: number
+  workerFail: boolean
+  /** Hold the worker's replies back, so a search stays running. */
+  hold: boolean
+}
 
 /**
- * Counts the page's workers and the jobs posted to them, and lets a test slow
- * or fail the reading of picked files, before any of the page's code runs.
+ * Counts the page's workers, the jobs posted to and the workers ended, and the
+ * reads of picked files; and lets a test slow or fail those reads, or the
+ * worker's start, before any of the page's code runs.
  */
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    const probe = { workers: 0, posts: 0, readDelay: 0, readFail: false, textDelay: 0 }
+    const probe: Probe = {
+      workers: 0,
+      urls: [],
+      posts: 0,
+      terminated: 0,
+      reads: 0,
+      read: 0,
+      texts: 0,
+      text: 0,
+      readDelay: 0,
+      readFail: false,
+      textDelay: 0,
+      workerFail: false,
+      hold: false,
+    }
     Object.assign(window, { probe })
     const Native = window.Worker
     window.Worker = class extends Native {
       constructor(url: string | URL, options?: WorkerOptions) {
+        if (probe.workerFail) throw new Error("no worker for you")
         super(url, options)
         probe.workers++
+        probe.urls.push(String(url))
+        const own = Object.getOwnPropertyDescriptor(Native.prototype, "onmessage")!
+        Object.defineProperty(this, "onmessage", {
+          set(handler: (e: MessageEvent) => void) {
+            own.set!.call(this, (e: MessageEvent) => probe.hold || handler(e))
+          },
+        })
       }
       override postMessage(
         message: unknown,
@@ -27,32 +70,51 @@ test.beforeEach(async ({ page }) => {
         probe.posts++
         super.postMessage(message, transfer as Transferable[])
       }
+      override terminate() {
+        probe.terminated++
+        super.terminate()
+      }
     }
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
     const read = Blob.prototype.arrayBuffer
     Blob.prototype.arrayBuffer = async function () {
-      if (probe.readFail) throw new DOMException("The file changed", "NotReadableError")
-      if (probe.readDelay) await new Promise((r) => setTimeout(r, probe.readDelay))
-      return read.call(this)
+      probe.reads++
+      try {
+        if (probe.readDelay) await wait(probe.readDelay)
+        if (probe.readFail) throw new DOMException("The file changed", "NotReadableError")
+        return await read.call(this)
+      } finally {
+        probe.read++
+      }
     }
     const text = Blob.prototype.text
     Blob.prototype.text = async function () {
-      if (probe.textDelay) await new Promise((r) => setTimeout(r, probe.textDelay))
-      return text.call(this)
+      probe.texts++
+      try {
+        if (probe.textDelay) await wait(probe.textDelay)
+        return await text.call(this)
+      } finally {
+        probe.text++
+      }
     }
   })
   await page.goto("./")
 })
 
-type Probe = {
-  workers: number
-  posts: number
-  readDelay: number
-  readFail: boolean
-  textDelay: number
-}
 const probe = (page: Page) => page.evaluate(() => (window as unknown as { probe: Probe }).probe)
 const setProbe = (page: Page, set: Partial<Probe>) =>
   page.evaluate((s) => Object.assign((window as unknown as { probe: Probe }).probe, s), set)
+/** Until every read of a picked file has finished, and the page has had a moment after. */
+async function readsDone(page: Page, key: "read" | "text" = "read") {
+  const started = key === "read" ? "reads" : "texts"
+  await expect
+    .poll(async () => {
+      const p = await probe(page)
+      return p[started] > 0 && p[key] === p[started]
+    })
+    .toBe(true)
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 200)))
+}
 
 /** Text on the page itself, not its copy in the live region read to screen readers. */
 const shown = (page: Page, text: string) => page.locator("#app").getByText(text)
@@ -61,27 +123,29 @@ const pickCar = (page: Page, name: string) =>
 const pickTrack = (page: Page, name: string) =>
   page.locator("input[type=file]").nth(1).setInputFiles(at.track(name))
 const find = (page: Page) => page.getByRole("button", { name: /Find the setup|Search again/ })
-const laps = async (page: Page, n: number) => {
-  await page.getByRole("combobox").last().selectOption("laps")
-  await page.getByLabel("Race laps").fill(String(n))
-  await page.getByLabel("Race laps").blur()
+const length = (page: Page) => page.locator('[data-id="length"]')
+async function race(page: Page, unit: "laps" | "minutes", n: number) {
+  await length(page).selectOption(unit)
+  await page.getByLabel(`Race ${unit}`).fill(String(n))
+  await page.getByLabel(`Race ${unit}`).blur()
 }
 
 /** Picks the car and the ring, and searches for a five-lap race. */
 async function search(page: Page, car = "touring") {
   await pickCar(page, car)
   await pickTrack(page, "ring")
-  await laps(page, 5)
+  await race(page, "laps", 5)
   await find(page).click()
 }
 
-async function download(page: Page, base: string) {
-  await page.getByLabel("One of your setups for this car").setInputFiles(at.setup(base))
+async function download(page: Page, base?: string, name?: string) {
+  if (base) await page.getByLabel("One of your setups for this car").setInputFiles(at.setup(base))
+  if (name) await page.locator('[data-id="name"]').fill(name)
   const [saved] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download setup" }).click(),
   ])
-  return readFileSync((await saved.path())!, "latin1")
+  return { name: saved.suggestedFilename(), text: readFileSync((await saved.path())!, "latin1") }
 }
 
 test("finds what the engine finds in Node, and saves it over the driver's own, from a data folder or an archive", async ({
@@ -94,9 +158,40 @@ test("finds what the engine finds in Node, and saves it over the driver's own, f
     const want = expected(car, "ring", { raceLaps: 5 })
     await search(page, car)
     await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
-    expect(await download(page, base)).toBe(want.saved)
+    expect((await download(page, base)).text).toBe(want.saved)
     await expect(shown(page, `setups\\${car}\\ring\\`)).toBeVisible()
   }
+})
+
+test("passes a race in minutes and the server's fuel rate to the engine", async ({ page }) => {
+  const want = expected("touring", "ring", { raceMinutes: 12, fuelRate: 150 })
+  await pickCar(page, "touring")
+  await pickTrack(page, "ring")
+  await race(page, "minutes", 12)
+  await page.locator('[data-id="rate"]').fill("150")
+  await page.locator('[data-id="rate"]').blur()
+  await find(page).click()
+  await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
+  expect((await download(page, "base.ini")).text).toBe(want.saved)
+})
+
+test("searches the layout chosen, and files the setup under the track's own folder", async ({
+  page,
+}) => {
+  await pickCar(page, "touring")
+  await pickTrack(page, "tri")
+  await page.locator('[data-id="layout"]').selectOption({ label: "short" })
+  await find(page).click()
+  await expect(page.locator(".lap")).toBeVisible()
+  await download(page, "base.ini")
+  await expect(shown(page, "setups\\touring\\tri\\ and")).toBeVisible()
+})
+
+test("names the download as typed, once, and asks for a base before saving", async ({ page }) => {
+  await search(page)
+  await page.getByRole("button", { name: "Download setup" }).click()
+  await expect(shown(page, "Choose one of your setups to start from first.")).toBeVisible()
+  expect((await download(page, "base.ini", "Fast.ini")).name).toBe("Fast.ini")
 })
 
 test("reaches nothing but its own server, through a search, a refusal and a save", async ({
@@ -116,11 +211,29 @@ test("reaches nothing but its own server, through a search, a refusal and a save
   await download(page, "base.ini")
   expect(seen.length).toBeGreaterThan(0)
   const own = new URL(baseURL!).origin
-  expect(seen.filter((u) => !u.startsWith("blob:") && new URL(u).origin !== own)).toEqual([])
-  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute(
-    "content",
-    /connect-src 'self'/,
+  expect(seen.filter((u) => !/^(blob|data):/.test(u) && new URL(u).origin !== own)).toEqual([])
+})
+
+test("runs its worker under the page's CSP, which lets a worker reach no other origin", async ({
+  page,
+}) => {
+  await search(page)
+  await expect(page.locator(".lap")).toBeVisible()
+  // The engine's worker runs from a blob: URL, which inherits the page's CSP;
+  // a worker from its own file would take its file's, and Pages sends none.
+  expect((await probe(page)).urls.every((u) => u.startsWith("blob:"))).toBe(true)
+  const blocked = await page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const code = `self.addEventListener("securitypolicyviolation", () => postMessage(true));
+          fetch("http://127.0.0.1:9/").catch(() => setTimeout(() => postMessage(false), 500))`
+        const worker = new Worker(
+          URL.createObjectURL(new Blob([code], { type: "text/javascript" })),
+        )
+        worker.onmessage = (e) => resolve(e.data as boolean)
+      }),
   )
+  expect(blocked).toBe(true)
 })
 
 test.describe("refuses what can't be simulated, saying what to do instead", () => {
@@ -159,12 +272,25 @@ test.describe("refuses what can't be simulated, saying what to do instead", () =
 test("starts no worker for a search cancelled while its files are read", async ({ page }) => {
   await pickCar(page, "touring")
   await pickTrack(page, "ring")
-  await setProbe(page, { readDelay: 1500 })
+  await setProbe(page, { readDelay: 1000 })
   await find(page).click()
   await page.getByRole("button", { name: "Cancel" }).click()
-  await page.waitForTimeout(2500)
+  await readsDone(page)
+  expect((await probe(page)).workers).toBe(0)
+})
+
+test("starts no worker for a car no longer picked when it changes while its files are read", async ({
+  page,
+}) => {
+  await pickCar(page, "touring")
+  await pickTrack(page, "ring")
+  await setProbe(page, { readDelay: 1000 })
+  await find(page).click()
+  await pickCar(page, "packed")
+  await readsDone(page)
   expect((await probe(page)).workers).toBe(0)
   await expect(page.locator(".lap")).toHaveCount(0)
+  await expect(find(page)).toBeEnabled()
 })
 
 test("posts one job when a search is cancelled and started again while its files are read", async ({
@@ -172,7 +298,7 @@ test("posts one job when a search is cancelled and started again while its files
 }) => {
   await pickCar(page, "touring")
   await pickTrack(page, "ring")
-  await setProbe(page, { readDelay: 1500 })
+  await setProbe(page, { readDelay: 1000 })
   await find(page).click()
   await page.getByRole("button", { name: "Cancel" }).click()
   await find(page).click()
@@ -180,25 +306,23 @@ test("posts one job when a search is cancelled and started again while its files
   expect((await probe(page)).posts).toBe(1)
 })
 
-test("shows nothing for a car no longer picked when it changes mid-search", async ({ page }) => {
+test("ends a running search's worker when it's cancelled", async ({ page }) => {
   await pickCar(page, "touring")
   await pickTrack(page, "ring")
-  await setProbe(page, { readDelay: 1500 })
+  await setProbe(page, { hold: true })
   await find(page).click()
-  await pickCar(page, "packed")
-  await page.waitForTimeout(2500)
+  await expect.poll(async () => (await probe(page)).posts).toBe(1)
+  await page.getByRole("button", { name: "Cancel" }).click()
+  expect((await probe(page)).terminated).toBe(1)
   await expect(page.locator(".lap")).toHaveCount(0)
-  await expect(find(page)).toBeEnabled()
 })
 
-test("says a worker that fails to load stopped the search, and lets it run again", async ({
-  page,
-}) => {
-  await page.route(/engine\.worker/, (r) => r.abort())
+test("says a search that couldn't start stopped, and lets it run again", async ({ page }) => {
+  await setProbe(page, { workerFail: true })
   await pickCar(page, "touring")
   await pickTrack(page, "ring")
   await find(page).click()
-  await expect(shown(page, "The search stopped")).toBeVisible()
+  await expect(shown(page, "The search couldn't start")).toBeVisible()
   await expect(find(page)).toBeEnabled()
 })
 
@@ -219,29 +343,31 @@ test("keeps the car and its result through a failed pick", async ({ page }) => {
   await expect(page.locator(".chosen").first()).toHaveText("touring")
 })
 
-test("clears a save's note when the car changes, so it never names the wrong one", async ({
+test("drops the base setup and the save's note when the car changes, so neither names the wrong one", async ({
   page,
 }) => {
   await search(page)
   await download(page, "base.ini")
   await expect(shown(page, "setups\\touring\\ring\\")).toBeVisible()
-  // The next car's result, before anything is saved for it.
   await pickCar(page, "packed")
   await find(page).click()
   await expect(page.locator(".lap")).toBeVisible()
   await expect(shown(page, "setups\\touring\\")).toHaveCount(0)
+  await expect(shown(page, "base.ini")).toHaveCount(0)
+  await page.getByRole("button", { name: "Download setup" }).click()
+  await expect(shown(page, "Choose one of your setups to start from first.")).toBeVisible()
 })
 
 test("downloads nothing for a result that changed while the base was read", async ({ page }) => {
   await search(page)
   await expect(page.locator(".lap")).toBeVisible()
   await page.getByLabel("One of your setups for this car").setInputFiles(at.setup("base.ini"))
-  await setProbe(page, { textDelay: 1500 })
+  await setProbe(page, { textDelay: 3000 })
   let downloads = 0
   page.on("download", () => downloads++)
   await page.getByRole("button", { name: "Download setup" }).click()
-  await laps(page, 7)
-  await page.waitForTimeout(2500)
+  await race(page, "laps", 7)
+  await readsDone(page, "text")
   expect(downloads).toBe(0)
 })
 
@@ -254,8 +380,8 @@ test("keeps focus on the control in use, and announces the result", async ({ pag
   expect(
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id),
   ).toBe("run")
-  await page.getByRole("combobox").last().focus()
-  await page.getByRole("combobox").last().selectOption("minutes")
+  await length(page).focus()
+  await length(page).selectOption("minutes")
   expect(
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id),
   ).toBe("length")

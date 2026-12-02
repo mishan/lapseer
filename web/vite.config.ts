@@ -3,7 +3,7 @@ import { defineConfig, type Plugin } from "vite"
 // The built page fetches nothing but itself: no network, no inline script.
 // Only in the build, since the dev server injects its own styles and client.
 const CSP =
-  "default-src 'self'; connect-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+  "default-src 'self'; connect-src 'self'; worker-src blob:; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
 const csp: Plugin = {
   name: "lapseer-csp",
   apply: "build",

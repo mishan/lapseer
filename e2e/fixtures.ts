@@ -55,11 +55,14 @@ export function content() {
   put("tracks/ring/ui/ui_track.json", "{}")
   put("tracks/tri/oval/ai/fast_lane.ai", line)
   put("tracks/tri/ui/oval/ui_track.json", "{}")
+  put("tracks/tri/short/ai/fast_lane.ai", line)
+  put("tracks/tri/ui/short/ui_track.json", "{}")
   put("tracks/plain/ui/ui_track.json", "{}")
   put("setups/base.ini", BASE)
   put("setups/base-packed.ini", BASE.replace("MODEL=touring", "MODEL=packed"))
   put("setups/other.ini", BASE.replace("MODEL=touring", "MODEL=other_car"))
   return {
+    root,
     car: (name: string) => join(root, "cars", name),
     track: (name: string) => join(root, "tracks", name),
     setup: (name: string) => join(root, "setups", name),

@@ -8,6 +8,10 @@
 import { parseIni } from "ac-cardata/core"
 import { fileValues, mergeSetup } from "../../src/plan.js"
 import type { CarData, Job, Reply } from "./engine.js"
+// Inlined, so the worker runs from a blob: URL and inherits the page's CSP:
+// a worker loaded from its own file takes the CSP of that file's response,
+// and GitHub Pages sends none.
+import EngineWorker from "./engine.worker.ts?worker&inline"
 import { type CarPick, type Picked, pickCar, pickTrack, type TrackPick } from "./pick.js"
 import { type Unit, withLength } from "./race.js"
 import { lap, rows } from "./show.js"
@@ -84,7 +88,13 @@ async function act(effect: Effect) {
   // The job may have been cancelled or replaced while the files were read.
   if (state.run.kind !== "running" || state.run.job !== effect.job) return
   worker?.terminate()
-  worker = new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" })
+  try {
+    worker = new EngineWorker()
+  } catch (e) {
+    worker = undefined
+    dispatch(failed(effect, `The search couldn't start: ${(e as Error).message}.`))
+    return
+  }
   worker.onmessage = (e: MessageEvent<Reply>) => dispatch(e.data)
   worker.onerror = (e) => {
     e.preventDefault()
