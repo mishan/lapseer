@@ -1,5 +1,5 @@
 /**
- * `ac-lapsim --car <car folder> --track <layout folder>`: the gearing that
+ * `lapseer --car <car folder> --track <layout folder>`: the gearing that
  * laps fastest, as JSON on stdout, for a tool that writes the setup file.
  * Exits 2 on a usage mistake and 1 when the car or track can't be read.
  */
@@ -11,7 +11,7 @@ import type { Calibration } from "./calibrate.js"
 import { loadCar, loadTrack } from "./load.js"
 import { type PlanOptions, plan } from "./plan.js"
 
-const USAGE = `usage: ac-lapsim --car <car folder> --track <track layout folder>
+const USAGE = `usage: lapseer --car <car folder> --track <track layout folder>
   [--calibration <file.json>] [--tow-gap <m>] [--tow-weight <0-1>] [--fuel <l>] [--ballast <kg>]
   [--race-laps <n> | --race-minutes <min>] [--fuel-rate <percent>]`
 

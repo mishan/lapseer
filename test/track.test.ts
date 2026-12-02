@@ -91,7 +91,7 @@ describe("a track from its racing line", () => {
 describe("loading a track's layout", () => {
   let dir: string
   beforeAll(async () => {
-    dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "ac-lapsim-track-"))
+    dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "lapseer-track-"))
   })
   afterAll(() => rm(dir, { recursive: true, force: true }))
 

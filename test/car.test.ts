@@ -654,7 +654,7 @@ describe("every reading the game might not share", () => {
 describe("loading a car's folder", () => {
   let dir: string
   beforeAll(async () => {
-    dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "ac-lapsim-"))
+    dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "lapseer-"))
   })
   afterAll(() => rm(dir, { recursive: true, force: true }))
 
@@ -742,7 +742,7 @@ function pack(folder: string, contents: Map<string, Uint8Array>): Buffer {
 }
 
 // By hand, against a folder of real cars:
-// AC_CARS=/path/to/content/cars npx vitest run packages/ac-lapsim -t "every car" --reporter=verbose
+// AC_CARS=/path/to/content/cars npx vitest run -t "every car" --reporter=verbose
 describe.runIf(process.env.AC_CARS)("every car in AC_CARS", () => {
   it("loads, or refuses with a CarDataError, and nearly all load", async () => {
     const root = process.env.AC_CARS as string

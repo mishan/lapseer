@@ -1,11 +1,11 @@
-# ac-lapsim
+# LapSeer
 
 Simulates a lap of an Assetto Corsa car from the car's own physics data and a
 track's AI line, and finds the gearing, brake balance and wing angles that lap
 fastest and the fuel a race needs, with what each is worth.
 
 ```sh
-ac-lapsim --car content/cars/pm3dm_volvo_s40_btcc --track content/tracks/rt_daytona/tri-oval \
+lapseer --car content/cars/pm3dm_volvo_s40_btcc --track content/tracks/rt_daytona/tri-oval \
   --calibration volvo.json --race-minutes 20
 ```
 
@@ -45,7 +45,7 @@ and 1 when the car or track can't be read.
 From code:
 
 ```ts
-import { loadCar, optimize, simulate, trackFromLine } from "ac-lapsim"
+import { loadCar, optimize, simulate, trackFromLine } from "lapseer"
 
 const car = await loadCar(carDir)
 const track = trackFromLine(fastLaneAi)
@@ -66,7 +66,7 @@ found.lap.time // the same as simulate(car, found.setup, track, calibration).tim
   the driver's own setups. The game keeps whatever was loaded for a setting a
   file leaves out, so a file only means the same car every time when it lists
   them all.
-- `ac-lapsim/core` is everything but `loadCar` and `loadTrack`, with no Node
+- `lapseer/core` is everything but `loadCar` and `loadTrack`, with no Node
   APIs, for a browser: `carFromFiles(folder, files)` and
   `trackFromLine(bytes)` take bytes you already hold.
 - `simulate` is a quasi-steady-state lap: the car as a point mass on the line,
