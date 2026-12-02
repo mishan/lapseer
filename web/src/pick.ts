@@ -37,27 +37,42 @@ export function pickCar(picked: readonly Picked[]): CarPick | { error: string } 
 
 export interface TrackPick {
   folder: string
-  /** The layout's folder, for a track with several; none for a track with one. */
+  /** The layout's folder, for a track with several; none for its own. */
   layout?: string
   line: Blob
 }
 
 /**
- * Every racing line in a picked track or layout folder: `ai/fast_lane.ai` in
- * the folder itself, or in each of its layouts' folders.
+ * A track folder's racing lines: its own `ai/fast_lane.ai`, and each layout's
+ * in `<layout>/ai/`. The track's folder names its setups folder, so it has to
+ * be the track's own, which keeps its UI in `ui/`: a layout's folder alone,
+ * or all of `content\tracks`, is refused with which to pick instead.
  */
 export function pickTrack(picked: readonly Picked[]): TrackPick[] | { error: string } {
-  const lines: TrackPick[] = []
-  for (const p of picked) {
-    const path = parts(p)
-    const tail = path.slice(-2).map((s) => s.toLowerCase())
-    if (tail[0] !== "ai" || tail[1] !== "fast_lane.ai") continue
-    if (path.length === 3) lines.push({ folder: path[0]!, line: p.file })
-    else if (path.length === 4) lines.push({ folder: path[0]!, layout: path[1]!, line: p.file })
-  }
-  if (lines.length > 0) return lines.sort((a, b) => (a.layout ?? "").localeCompare(b.layout ?? ""))
   const folder = picked[0] ? parts(picked[0])[0] : undefined
-  return {
-    error: `${folder ?? "That folder"} has no ai\\fast_lane.ai, so it has no racing line to simulate on. Pick a track's folder, from content\\tracks.`,
+  if (!folder)
+    return { error: "That folder is empty. Pick a track's folder, from content\\tracks." }
+  const lower = picked.map((p) => parts(p).map((s) => s.toLowerCase()))
+  const isTrack = lower.some((p) => p[1] === "ui" && p.at(-1) === "ui_track.json")
+  const lines: TrackPick[] = []
+  for (const [i, p] of picked.entries()) {
+    const path = parts(p)
+    const at = lower[i]!
+    if (at.at(-2) !== "ai" || at.at(-1) !== "fast_lane.ai") continue
+    if (path.length === 3) lines.push({ folder, line: p.file })
+    else if (path.length === 4) lines.push({ folder, layout: path[1]!, line: p.file })
   }
+  if (!isTrack)
+    return {
+      error:
+        lines.length === 1 && lines[0]!.layout === undefined
+          ? `${folder} looks like one layout's folder. Pick the track's own folder, the one above it, so the setup goes where the game looks for it.`
+          : `${folder} isn't a track's folder. Pick one track's folder from inside content\\tracks.`,
+    }
+  if (lines.length === 0)
+    return {
+      error: `${folder} has no ai\\fast_lane.ai, so it has no racing line to simulate on. Pick a track's folder, from content\\tracks.`,
+    }
+  // The track's own line first, then its layouts by name.
+  return lines.sort((a, b) => (a.layout ?? "").localeCompare(b.layout ?? ""))
 }

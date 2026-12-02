@@ -37,6 +37,10 @@ export function run({ job, inputs, car, line }: Job): Reply {
   try {
     return reply({ ok: true, plan: plan(read.car, read.track, inputs.track, inputs.options) })
   } catch (e) {
-    return reply({ ok: false, refused: false, message: message(e) })
+    return reply({
+      ok: false,
+      refused: false,
+      message: `The search stopped: ${message(e)}. Try again, and if it keeps happening, please report it.`,
+    })
   }
 }

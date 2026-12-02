@@ -5,6 +5,7 @@
  * into its events and carries out what it asks.
  */
 
+import { parseIni } from "ac-cardata/core"
 import { fileValues, mergeSetup } from "../../src/plan.js"
 import type { CarData, Job, Reply } from "./engine.js"
 import { type CarPick, type Picked, pickCar, pickTrack, type TrackPick } from "./pick.js"
@@ -21,11 +22,26 @@ const notes = { car: "", track: "", save: "" }
 const save: { base?: File; name: string } = { name: "lapseer" }
 
 const app = document.getElementById("app")!
+// Outside what render() replaces, so screen readers hear each change once.
+const live = document.getElementById("announce")!
 
 function dispatch(event: Act) {
+  const before = state.run
   const out = update(state, event)
   state = out.state
+  // A save note is about the result it was saved from.
+  if (event.kind !== "reply" && event.kind !== "cancel") notes.save = ""
   for (const effect of out.effects) void act(effect)
+  const run = state.run
+  if (run !== before)
+    live.textContent =
+      run.kind === "running"
+        ? "Searching."
+        : run.kind === "found"
+          ? `Lap time ${lap(run.plan.lapTime)}. ${gainText(run.plan)}.`
+          : run.kind === "failed"
+            ? failure(run)
+            : ""
   render()
 }
 
@@ -53,18 +69,25 @@ async function act(effect: Effect) {
             ),
           }
     line = new Uint8Array(await picked.track.line.arrayBuffer())
-  } catch (e) {
-    dispatch(failed(effect, `A picked file couldn't be read: ${(e as Error).message}`))
+  } catch {
+    // Most often the file changed, or a cloud copy went offline, after the pick:
+    // the browser's handle to it is stale, so reading it again fails the same way.
+    dispatch(
+      failed(
+        effect,
+        "A picked file couldn't be read: it may have changed since you picked it. Pick its folder again.",
+      ),
+    )
     return
   }
-  // A newer job may have started while the files were read.
-  if (state.job !== effect.job) return
+  // The job may have been cancelled or replaced while the files were read.
+  if (state.run.kind !== "running" || state.run.job !== effect.job) return
   worker?.terminate()
   worker = new Worker(new URL("./engine.worker.ts", import.meta.url), { type: "module" })
   worker.onmessage = (e: MessageEvent<Reply>) => dispatch(e.data)
   worker.onerror = (e) => {
     e.preventDefault()
-    dispatch(failed(effect, `The search stopped: ${e.message || "the worker failed"}`))
+    dispatch(failed(effect, `The search stopped: ${e.message || "its worker failed to start"}.`))
   }
   const job: Job = { job: effect.job, inputs: effect.inputs, car: data, line }
   worker.postMessage(job)
@@ -102,7 +125,12 @@ function folderPicker(label: string, onPick: (picked: Picked[]) => void) {
     onPick(files.map((file) => ({ path: file.webkitRelativePath || file.name, file })))
     input.value = ""
   })
-  return h("span", {}, h("button", { type: "button", onclick: () => input.click() }, label), input)
+  return h(
+    "span",
+    {},
+    h("button", { type: "button", "data-id": label, onclick: () => input.click() }, label),
+    input,
+  )
 }
 
 function carSection() {
@@ -121,14 +149,14 @@ function carSection() {
           return
         }
         notes.car = ""
-        car = got
         // A setup for another car is no base for this one.
-        delete save.base
+        if (got.folder !== car?.folder) delete save.base
+        car = got
         dispatch({ kind: "car", name: got.folder })
       }),
       car && h("span", { class: "chosen" }, car.folder),
     ),
-    notes.car && h("p", { class: "error" }, notes.car),
+    notes.car && h("p", { class: "error", role: "alert" }, notes.car),
     h(
       "p",
       { class: "hint" },
@@ -164,6 +192,7 @@ function trackSection() {
             "select",
             {
               "aria-label": "Layout",
+              "data-id": "layout",
               onchange: (e) => {
                 track = tracks[Number((e.target as HTMLSelectElement).value)]
                 if (track) dispatch({ kind: "track", name: trackName(track) })
@@ -173,13 +202,13 @@ function trackSection() {
               h(
                 "option",
                 { value: String(i), ...(t === track ? { selected: true } : {}) },
-                t.layout!,
+                t.layout ?? "the track's own",
               ),
             ),
           )
         : track && h("span", { class: "chosen" }, trackName(track)),
     ),
-    notes.track && h("p", { class: "error" }, notes.track),
+    notes.track && h("p", { class: "error", role: "alert" }, notes.track),
     h("p", { class: "hint" }, "Under ", h("code", {}, "content\\tracks"), "."),
   )
 }
@@ -214,6 +243,7 @@ function raceSection() {
         h(
           "select",
           {
+            "data-id": "length",
             onchange: (e) => {
               const v = (e.target as HTMLSelectElement).value
               const n = o.raceLaps ?? o.raceMinutes ?? 10
@@ -243,6 +273,7 @@ function raceSection() {
           type: "number",
           min: "1",
           "aria-label": `Race ${kind}`,
+          "data-id": "race",
           value: String(o.raceLaps ?? o.raceMinutes ?? ""),
           onchange: (e) => set(length(number((e.target as HTMLInputElement).value))),
         }),
@@ -254,6 +285,7 @@ function raceSection() {
           h("input", {
             type: "number",
             min: "0",
+            "data-id": "rate",
             value: String(o.fuelRate ?? 100),
             onchange: (e) => {
               const v = number((e.target as HTMLInputElement).value)
@@ -280,7 +312,11 @@ function runSection() {
       ...(run.kind === "running"
         ? [
             h("span", { role: "status" }, "Searching, a few seconds…"),
-            h("button", { type: "button", onclick: () => dispatch({ kind: "cancel" }) }, "Cancel"),
+            h(
+              "button",
+              { type: "button", "data-id": "run", onclick: () => dispatch({ kind: "cancel" }) },
+              "Cancel",
+            ),
           ]
         : [
             h(
@@ -288,6 +324,7 @@ function runSection() {
               {
                 type: "button",
                 class: "primary",
+                "data-id": "run",
                 ...(ready ? {} : { disabled: true }),
                 onclick: () => dispatch({ kind: "start" }),
               },
@@ -295,14 +332,8 @@ function runSection() {
             ),
           ]),
     ),
-    run.kind === "failed" &&
-      h(
-        "p",
-        { class: "error", role: "alert" },
-        run.refused
-          ? `LapSeer can't simulate this: ${run.message}`
-          : `${run.message} Try again, and if it keeps happening, please report it.`,
-      ),
+    !ready && h("p", { class: "hint" }, "Choose a car and a track first."),
+    run.kind === "failed" && h("p", { class: "error" }, failure(run)),
     run.kind === "found" && results(run.plan, run.inputs.car, run.inputs.track),
   )
 }
@@ -314,34 +345,41 @@ function results(
 ) {
   const gain = plan.baselineLapTime - plan.lapTime
   const download = async () => {
-    const { base, name } = save
-    if (!base) {
-      notes.save = "Choose one of your setups to start from first."
-      render()
-      return
-    }
-    try {
-      const text = mergeSetup(await base.text(), fileValues(plan))
-      const a = h("a", {
-        href: URL.createObjectURL(new Blob([text], { type: "text/plain" })),
-        download: `${name}.ini`,
-      })
-      a.click()
-      URL.revokeObjectURL(a.href)
-      notes.save = `Saved ${name}.ini. Put it in Documents\\Assetto Corsa\\setups\\${carName}\\${trackLabel.split("/")[0]}\\ and load it in the garage.`
-    } catch (e) {
-      notes.save = `That setup can't be written over: ${(e as Error).message}.`
-    }
+    const { base } = save
+    const name = save.name.replace(/\.ini$/i, "") || "lapseer"
+    if (!base) notes.save = "Choose one of your setups to start from first."
+    else
+      try {
+        const text = await base.text()
+        const model = parseIni(text).get("CAR")?.get("MODEL")
+        if (model !== undefined && model.toLowerCase() !== carName.toLowerCase())
+          throw new Error(`it's a setup for ${model}, not ${carName}`)
+        const merged = mergeSetup(text, fileValues(plan))
+        const url = URL.createObjectURL(new Blob([merged], { type: "text/plain" }))
+        const a = h("a", { href: url, download: `${name}.ini` })
+        document.body.append(a)
+        a.click()
+        a.remove()
+        // Revoked at once, some browsers drop the download it started.
+        setTimeout(() => URL.revokeObjectURL(url), 60_000)
+        notes.save = `Saved ${name}.ini. Put it in Documents\\Assetto Corsa\\setups\\${carName}\\${trackLabel.split("/")[0]}\\ and load it in the garage.`
+      } catch (e) {
+        notes.save = `That setup can't be written over: ${(e as Error).message}.`
+      }
+    live.textContent = notes.save
     render()
   }
   const baseInput = h("input", {
     type: "file",
     accept: ".ini",
     "aria-label": "One of your setups for this car",
+    "data-id": "base",
     onchange: (e) => {
       const file = (e.target as HTMLInputElement).files?.[0]
       if (file) save.base = file
       else delete save.base
+      notes.save = ""
+      render()
     },
   })
   return h(
@@ -352,9 +390,7 @@ function results(
       {},
       h("span", { class: "lap" }, lap(plan.lapTime)),
       " ",
-      gain > 0.0005
-        ? h("span", { class: "gain" }, `${gain.toFixed(3)} s faster than the car's own setup`)
-        : "the same as the car's own setup",
+      gain > 0.0005 ? h("span", { class: "gain" }, gainText(plan)) : gainText(plan),
     ),
     h(
       "table",
@@ -421,30 +457,46 @@ function results(
           "Name",
           h("input", {
             type: "text",
+            "data-id": "name",
             value: save.name,
             oninput: (e) => (save.name = (e.target as HTMLInputElement).value.trim() || "lapseer"),
           }),
         ),
         h(
           "button",
-          { type: "button", class: "primary", onclick: () => void download() },
+          {
+            type: "button",
+            class: "primary",
+            "data-id": "download",
+            onclick: () => void download(),
+          },
           "Download setup",
         ),
       ),
       notes.save &&
-        h(
-          "p",
-          { class: notes.save.startsWith("Saved") ? "hint" : "error", role: "status" },
-          notes.save,
-        ),
+        h("p", { class: notes.save.startsWith("Saved") ? "hint" : "error" }, notes.save),
     ),
   )
 }
 
 const lap = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, "0")}`
 
+function gainText(plan: { baselineLapTime: number; lapTime: number }) {
+  const gain = plan.baselineLapTime - plan.lapTime
+  return gain > 0.0005
+    ? `${gain.toFixed(3)} s faster than the car's own setup`
+    : "the same as the car's own setup"
+}
+
+function failure(run: Extract<State["run"], { kind: "failed" }>) {
+  return run.refused ? `LapSeer can't simulate this: ${run.message}` : run.message
+}
+
 const header = app.querySelector("header")!
+/** The whole page again, with focus kept on the control that had it. */
 function render() {
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.id
   app.replaceChildren(header, carSection(), trackSection(), raceSection(), runSection())
+  if (focused) app.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`)?.focus()
 }
 render()

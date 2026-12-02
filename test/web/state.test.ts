@@ -95,9 +95,14 @@ describe("the page's state", () => {
             running = true
           } else running = false
         }
-        // A job left without its answer is always stopped.
-        if (before.run.kind === "running" && s.run.kind !== "running" && event.kind !== "reply")
-          expect(out.effects).toContainEqual({ kind: "stop" })
+        // A job left without its answer, or replaced by a new one, is always stopped first.
+        const replaced =
+          s.run.kind === "running" && before.run.kind === "running" && s.run.job !== before.run.job
+        if (
+          before.run.kind === "running" &&
+          ((s.run.kind !== "running" && event.kind !== "reply") || replaced)
+        )
+          expect(out.effects[0]).toEqual({ kind: "stop" })
         if (s.run.kind === "found" || s.run.kind === "failed") {
           // Only its own job's reply ends a run: a late one changes nothing.
           if (s.run !== before.run) expect(event).toMatchObject({ kind: "reply", job: s.run.job })

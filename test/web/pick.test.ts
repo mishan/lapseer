@@ -34,7 +34,7 @@ describe("a picked car folder", () => {
 })
 
 describe("a picked track folder", () => {
-  it("finds a single layout's line, or each layout's", () => {
+  it("finds a single layout's line, or each layout's, its own first", () => {
     expect(pickTrack(picked("thomson/ai/fast_lane.ai", "thomson/ui/ui_track.json"))).toEqual([
       { folder: "thomson", line: expect.any(Blob) },
     ])
@@ -43,14 +43,29 @@ describe("a picked track folder", () => {
         "riverside/short/ai/fast_lane.ai",
         "riverside/long/AI/Fast_Lane.ai",
         "riverside/long/ai/pit_lane.ai",
+        "riverside/ai/fast_lane.ai",
+        "riverside/ui/long/ui_track.json",
       ),
     )
-    expect(Array.isArray(layouts) && layouts.map((l) => l.layout)).toEqual(["long", "short"])
+    expect(Array.isArray(layouts) && layouts.map((l) => [l.folder, l.layout])).toEqual([
+      ["riverside", undefined],
+      ["riverside", "long"],
+      ["riverside", "short"],
+    ])
   })
 
-  it("refuses a folder with no racing line, saying so", () => {
-    expect(pickTrack(picked("thomson/ui/ui_track.json"))).toEqual({
-      error: expect.stringMatching(/thomson has no ai\\fast_lane\.ai/),
-    })
+  it.each([
+    [["thomson/ui/ui_track.json"], /thomson has no ai\\fast_lane\.ai/],
+    [
+      ["endurance/ai/fast_lane.ai", "endurance/data/surfaces.ini"],
+      /endurance looks like one layout's folder/,
+    ],
+    [
+      ["tracks/thomson/ai/fast_lane.ai", "tracks/thomson/ui/ui_track.json"],
+      /tracks isn't a track's folder/,
+    ],
+    [[], /That folder is empty/],
+  ])("refuses %j, saying what to pick instead", (paths, why) => {
+    expect(pickTrack(picked(...paths))).toEqual({ error: expect.stringMatching(why) })
   })
 })
