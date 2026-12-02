@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 
 import type { Plan } from "../../src/plan.js"
-import { rows } from "../../web/src/show.js"
+import { lap, rows } from "../../web/src/show.js"
 
 it("names each setting as the setup screen does, gearing first, with the ratio chosen and what it's worth", () => {
   const plan = {
@@ -19,4 +19,14 @@ it("names each setting as the setup screen does, gearing first, with the ratio c
     { setting: "Wing 1", value: "4", worth: 0 },
     { setting: "Fuel", value: "34 L" },
   ])
+})
+
+it.each([
+  [89.778, "1:29.778"],
+  [59.9999, "1:00.000"],
+  [59.9994, "0:59.999"],
+  [119.9996, "2:00.000"],
+  [0, "0:00.000"],
+])("writes a lap of %d s as %s, rounding across the minute", (seconds, shown) => {
+  expect(lap(seconds)).toBe(shown)
 })

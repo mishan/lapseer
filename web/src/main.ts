@@ -9,7 +9,8 @@ import { parseIni } from "ac-cardata/core"
 import { fileValues, mergeSetup } from "../../src/plan.js"
 import type { CarData, Job, Reply } from "./engine.js"
 import { type CarPick, type Picked, pickCar, pickTrack, type TrackPick } from "./pick.js"
-import { rows } from "./show.js"
+import { type Unit, withLength } from "./race.js"
+import { lap, rows } from "./show.js"
 import { type Effect, type Event as Act, initial, type State, update } from "./state.js"
 
 let state: State = initial
@@ -220,15 +221,6 @@ function raceSection() {
   const kind = o.raceMinutes !== undefined ? "minutes" : o.raceLaps !== undefined ? "laps" : "none"
   const set = (next: typeof o) => dispatch({ kind: "options", options: next })
   const number = (v: string) => (v.trim() === "" ? undefined : Number(v))
-  const length = (value: number | undefined) => {
-    const rest = { ...o }
-    delete rest.raceLaps
-    delete rest.raceMinutes
-    if (value === undefined || !(value > 0)) return rest
-    return kind === "minutes"
-      ? { ...rest, raceMinutes: value }
-      : { ...rest, raceLaps: Math.max(1, Math.round(value)) }
-  }
   return h(
     "section",
     {},
@@ -244,20 +236,7 @@ function raceSection() {
           "select",
           {
             "data-id": "length",
-            onchange: (e) => {
-              const v = (e.target as HTMLSelectElement).value
-              const n = o.raceLaps ?? o.raceMinutes ?? 10
-              const rest = { ...o }
-              delete rest.raceLaps
-              delete rest.raceMinutes
-              set(
-                v === "laps"
-                  ? { ...rest, raceLaps: n }
-                  : v === "minutes"
-                    ? { ...rest, raceMinutes: n }
-                    : rest,
-              )
-            },
+            onchange: (e) => set(withLength(o, (e.target as HTMLSelectElement).value as Unit)),
           },
           ...(["none", "laps", "minutes"] as const).map((k) =>
             h(
@@ -275,7 +254,9 @@ function raceSection() {
           "aria-label": `Race ${kind}`,
           "data-id": "race",
           value: String(o.raceLaps ?? o.raceMinutes ?? ""),
-          onchange: (e) => set(length(number((e.target as HTMLInputElement).value))),
+          // An emptied box clears the race, as a length of none.
+          onchange: (e) =>
+            set(withLength(o, kind, number((e.target as HTMLInputElement).value) ?? 0)),
         }),
       kind !== "none" &&
         h(
@@ -346,11 +327,15 @@ function results(
   const gain = plan.baselineLapTime - plan.lapTime
   const download = async () => {
     const { base } = save
+    // A result changed while the base was read is no longer the one to save.
+    const from = state.run
+    const stale = () => state.run !== from
     const name = save.name.replace(/\.ini$/i, "") || "lapseer"
     if (!base) notes.save = "Choose one of your setups to start from first."
     else
       try {
         const text = await base.text()
+        if (stale()) return
         const model = parseIni(text).get("CAR")?.get("MODEL")
         if (model !== undefined && model.toLowerCase() !== carName.toLowerCase())
           throw new Error(`it's a setup for ${model}, not ${carName}`)
@@ -364,6 +349,7 @@ function results(
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
         notes.save = `Saved ${name}.ini. Put it in Documents\\Assetto Corsa\\setups\\${carName}\\${trackLabel.split("/")[0]}\\ and load it in the garage.`
       } catch (e) {
+        if (stale()) return
         notes.save = `That setup can't be written over: ${(e as Error).message}.`
       }
     live.textContent = notes.save
@@ -478,8 +464,6 @@ function results(
     ),
   )
 }
-
-const lap = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, "0")}`
 
 function gainText(plan: { baselineLapTime: number; lapTime: number }) {
   const gain = plan.baselineLapTime - plan.lapTime

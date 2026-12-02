@@ -50,3 +50,9 @@ function order(key: string): number {
   if (key === "FUEL") return 5
   return 4
 }
+
+/** m:ss.sss, rounded to the millisecond first so 59.9999 s reads 1:00.000. */
+export function lap(seconds: number): string {
+  const ms = Math.round(seconds * 1000)
+  return `${Math.floor(ms / 60_000)}:${((ms % 60_000) / 1000).toFixed(3).padStart(6, "0")}`
+}
