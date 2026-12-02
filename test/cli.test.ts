@@ -21,7 +21,7 @@ async function carFolder(name: string, over: Record<string, string> = {}) {
 }
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "ac-lapsim-cli-"))
+  dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "lapseer-cli-"))
   carDir = await carFolder("touring")
   layout = join(dir, "ring", "oval")
   await mkdir(join(layout, "ai"), { recursive: true })
@@ -214,7 +214,7 @@ describe("the command line", () => {
   })
 
   it.each([
-    [["--track", "x"], /usage: ac-lapsim/],
+    [["--track", "x"], /usage: lapseer/],
     [["--car", "x", "--track", "y", "--fuel", "lots"], /--fuel needs a number/],
     [["--car", "x", "--track", "y", "--wing", "3"], /Unknown option '--wing'/],
     [["--car", "x", "--track", "y", "--fuel", " "], /--fuel needs a number/],
