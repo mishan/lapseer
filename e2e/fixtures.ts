@@ -15,6 +15,8 @@ import { circle } from "../test/support/fast-lane.js"
 const bytes = (text: string) => Uint8Array.from(Buffer.from(text, "latin1"))
 export const files = new Map(Object.entries(CAR).map(([k, v]) => [k, bytes(v)]))
 export const line = circle(150, "left")
+/** A layout of its own shape, so a test can tell which layout ran. */
+export const shortLine = circle(100, "left")
 
 export const BASE = [
   "[ARB_FRONT]",
@@ -55,7 +57,7 @@ export function content() {
   put("tracks/ring/ui/ui_track.json", "{}")
   put("tracks/tri/oval/ai/fast_lane.ai", line)
   put("tracks/tri/ui/oval/ui_track.json", "{}")
-  put("tracks/tri/short/ai/fast_lane.ai", line)
+  put("tracks/tri/short/ai/fast_lane.ai", shortLine)
   put("tracks/tri/ui/short/ui_track.json", "{}")
   put("tracks/plain/ui/ui_track.json", "{}")
   put("setups/base.ini", BASE)
@@ -70,8 +72,8 @@ export function content() {
 }
 
 /** What the engine answers in Node for the touring car on the ring, and the setup it saves. */
-export function expected(car: string, track: string, options: PlanOptions = {}) {
-  const p = plan(carFromFiles(car, files), trackFromLine(line), track, options)
+export function expected(car: string, track: string, options: PlanOptions = {}, on = line) {
+  const p = plan(carFromFiles(car, files), trackFromLine(on), track, options)
   return {
     plan: p,
     saved: mergeSetup(BASE.replace("MODEL=touring", `MODEL=${car}`), fileValues(p)),

@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs"
 import { expect, type Page, test } from "@playwright/test"
 
 import { lap } from "../web/src/show.js"
-import { content, expected } from "./fixtures.js"
+import { content, expected, shortLine } from "./fixtures.js"
 
 const at = content()
 // At exit, not afterAll: a test worker can come back to this file after an afterAll.
@@ -182,7 +182,9 @@ test("searches the layout chosen, and files the setup under the track's own fold
   await pickTrack(page, "tri")
   await page.locator('[data-id="layout"]').selectOption({ label: "short" })
   await find(page).click()
-  await expect(page.locator(".lap")).toBeVisible()
+  const short = expected("touring", "tri/short", {}, shortLine).plan.lapTime
+  expect(short).not.toBe(expected("touring", "tri/oval").plan.lapTime)
+  await expect(page.locator(".lap")).toHaveText(lap(short))
   await download(page, "base.ini")
   await expect(shown(page, "setups\\touring\\tri\\ and")).toBeVisible()
 })

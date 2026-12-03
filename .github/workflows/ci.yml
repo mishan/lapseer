@@ -28,6 +28,9 @@ jobs:
     # Node, sends nothing off the machine, and saves a whole setup.
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Where playwright.config.ts keeps a failure's trace.
+      TMPDIR: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -37,3 +40,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
       - run: npm run test:browser
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-traces
+          path: ${{ runner.temp }}/lapseer-playwright
+          retention-days: 14
