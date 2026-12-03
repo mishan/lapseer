@@ -75,6 +75,11 @@ describe("comparing with the driver's setup", () => {
     expect(plan(withBase(car, {}).car, track, "test").baselineLapTime).toBeCloseTo(own, 9)
   })
 
+  it("passes over a value for a setting the setup can't change", () => {
+    // The fixture's second gear has no setup choices.
+    expect(withBase(car, { INTERNAL_GEAR_3: 1 })).toEqual({ car, unread: [] })
+  })
+
   it.each([
     ["a gear choice past the list", { INTERNAL_GEAR_4: 9 }, "INTERNAL_GEAR_4"],
     ["a final drive that isn't a choice", { FINAL_RATIO: 1.5 }, "FINAL_RATIO"],

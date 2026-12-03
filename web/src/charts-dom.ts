@@ -188,7 +188,7 @@ function stakeFigure(curves: readonly Curve[]) {
   return figure
 }
 
-/** The time the found setup gains on the car's own, round the lap: ahead reads up. */
+/** The time the found setup gains on `against`, round the lap: ahead reads up. */
 function gapFigure(gap: readonly GapPoint[], against: string) {
   const points = gapChart(gap).map((p) => ({ km: p.km, gained: -p.seconds }))
   const [W, H, L, R, T, B] = [640, 180, 48, 64, 14, 28]
@@ -302,8 +302,10 @@ function tables(curves: readonly Curve[], gap: readonly GapPoint[], against: str
   return details
 }
 
-/** Why the setup is what it is: the three charts, and their tables. */
-/** `against`: what the gap is measured from, "the car's own setup" or the driver's. */
+/**
+ * Why the setup is what it is: the three charts, and their tables. `against`
+ * names what the gap is measured from, the car's own setup or the driver's.
+ */
 export function whyCharts(
   all: readonly Curve[],
   gap: readonly GapPoint[],

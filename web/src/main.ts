@@ -34,8 +34,8 @@ let tracks: TrackPick[] = []
 let track: TrackPick | undefined
 let worker: Worker | undefined
 const notes = { car: "", track: "", save: "", yours: "" }
-/** One of the driver's setups being read, which the search must wait for. */
-let reading = false
+/** The driver's setups being read, which the search must wait for: a count, as a car change can start one before the last ends. */
+let reading = 0
 /** The setup to save over, chosen where telemetrist can't hand one over to compare with. */
 let over: string | undefined
 // The save form's choices, kept across renders.
@@ -354,7 +354,7 @@ function raceSection() {
 }
 
 function runSection() {
-  const ready = state.car !== undefined && state.track !== undefined && !reading
+  const ready = state.car !== undefined && state.track !== undefined && reading === 0
   const run = state.run
   return h(
     "section",
@@ -386,7 +386,7 @@ function runSection() {
             ),
           ]),
     ),
-    !ready && !reading && h("p", { class: "hint" }, "Choose a car and a track first."),
+    !ready && reading === 0 && h("p", { class: "hint" }, "Choose a car and a track first."),
     run.kind === "failed" && h("p", { class: "error" }, failure(run)),
     run.kind === "found" && results(run.plan, run.inputs.car, run.inputs.track, run.inputs.yours),
     run.kind === "found" &&
@@ -674,9 +674,10 @@ function choose(what: "car" | "track", value: string) {
   notes[what] = ""
   // A setup file picked for another car is no base for this one.
   if (what === "car" && value !== state.car) delete save.base
-  // telemetrist lists the driver's setups by car and track: another track's list replaces it.
-  if (what === "track" && value !== state.track && state.yours) dispatch({ kind: "yours" })
-  saving = undefined
+  // telemetrist lists the driver's setups by car and track folder: another folder's list replaces it.
+  const other = what === "car" || split(value)[0] !== split(state.track ?? "")[0]
+  if (what === "track" && other && state.yours) dispatch({ kind: "yours" })
+  if (other) saving = undefined
   dispatch({ kind: what, name: value })
   void lookUpSaving()
 }
@@ -692,13 +693,14 @@ async function lookUpSaving() {
   const [folder] = split(state.track)
   const key = `${car}|${folder}`
   const current = () => state.car === car && split(state.track ?? "")[0] === folder
-  const fresh = saving?.key !== key
+  // None yet for this car and track: the first listed is picked, on a new choice or a check again.
+  const had = saving?.key === key && saving.setups.length > 0
   try {
     const [setups, ranges] = await Promise.all([tel.setups(car, folder), tel.hasRanges(car)])
     if (!current()) return
     saving = { key, setups, ranges }
     // First listed for this car and track: compare with the setup saved last, likeliest the one raced.
-    if (fresh && !state.yours && setups[0] !== undefined && canRead()) void chooseYours(setups[0])
+    if (!had && !state.yours && setups[0] !== undefined && canRead()) void chooseYours(setups[0])
   } catch (e) {
     if (!current()) return
     saving = { key, setups: [], ranges: false, error: (e as Error).message }
@@ -758,6 +760,8 @@ function telemetristSave(
   // Over the setup it was compared with; with none, the one saved last.
   const base =
     [yours, over].find((n) => n !== undefined && info.setups.includes(n)) ?? info.setups[0]!
+  const gone =
+    yours !== undefined && yours !== base ? `${yours} is no longer among your setups, so ` : ""
   const write = async () => {
     // One save at a time: a second would only meet the first's file as a name
     // taken. The button is disabled too, but a click already on its way, or one
@@ -804,7 +808,7 @@ function telemetristSave(
     h(
       "p",
       { class: "hint" },
-      `LapSeer writes these over ${base}, since the game keeps whatever was loaded for any setting a file leaves out, and saves it where Assetto Corsa finds it.`,
+      `${gone}LapSeer writes these over ${base}, since the game keeps whatever was loaded for any setting a file leaves out, and saves it where Assetto Corsa finds it.`,
     ),
     h(
       "div",
@@ -946,7 +950,7 @@ async function chooseYours(name: string) {
   const car = state.car
   const [folder] = split(state.track)
   const current = () => state.car === car && split(state.track ?? "")[0] === folder
-  reading = true
+  reading++
   render()
   try {
     const values = readSetup(await tel.setup(car, folder, name))
@@ -957,7 +961,7 @@ async function chooseYours(name: string) {
     notes.yours = `telemetrist couldn't hand over ${name}: ${(e as Error).message}. Comparing with the car's own setup.`
     if (state.yours) dispatch({ kind: "yours" })
   } finally {
-    reading = false
+    reading--
     render()
   }
 }
@@ -971,7 +975,7 @@ async function pickYours(file: File | undefined) {
     return dispatch({ kind: "yours" })
   }
   const car = state.car
-  reading = true
+  reading++
   render()
   try {
     const text = await file.text()
@@ -989,7 +993,7 @@ async function pickYours(file: File | undefined) {
     notes.yours = `That setup can't be used: ${(e as Error).message}.`
     if (state.yours) dispatch({ kind: "yours" })
   } finally {
-    reading = false
+    reading--
     render()
   }
 }
@@ -998,7 +1002,7 @@ async function pickYours(file: File | undefined) {
 function yoursChoice() {
   if (state.car === undefined) return undefined
   const hint = notes.yours && h("p", { class: "error", role: "alert" }, notes.yours)
-  const status = reading && h("p", { class: "hint", role: "status" }, "Reading your setup…")
+  const status = reading > 0 && h("p", { class: "hint", role: "status" }, "Reading your setup…")
   if (!telemetrist())
     return h(
       "div",
@@ -1058,7 +1062,7 @@ function yoursChoice() {
         "select",
         {
           "data-id": "yours",
-          ...(reading ? { disabled: true } : {}),
+          ...(reading > 0 ? { disabled: true } : {}),
           onchange: (e) => void chooseYours((e.target as HTMLSelectElement).value),
         },
         h(

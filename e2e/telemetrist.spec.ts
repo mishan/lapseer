@@ -33,6 +33,9 @@ interface Fake {
   texts?: Record<string, string>
   readFail?: number
   readDelay?: number
+  /** Milliseconds before a read is answered, by car; and the reads answered. */
+  readDelayFor?: Record<string, number>
+  read?: number
 }
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64")
@@ -111,7 +114,9 @@ async function telemetrist(page: Page, change: Partial<Fake> = {}) {
         ? json(route, { error: "the setups folder can't be read" }, fake.setupsFail)
         : json(route, { setups: [...(fake.saved[rest.join("/")] ?? []), ...fake.setups] })
     if (what === "setup" && route.request().method() === "GET") {
-      if (fake.readDelay) await new Promise((r) => setTimeout(r, fake.readDelay))
+      const delay = fake.readDelayFor?.[rest[0]!] ?? fake.readDelay
+      if (delay) await new Promise((r) => setTimeout(r, delay))
+      fake.read = (fake.read ?? 0) + 1
       const text = fake.texts?.[rest[2]!]
       if (fake.readFail)
         return json(route, { error: "the setups folder can't be read" }, fake.readFail)
@@ -586,5 +591,63 @@ test.describe("compares with the driver's own setup, where telemetrist hands it 
     await page.getByLabel("Track", { exact: true }).selectOption("tri/oval")
     await expect(page.locator('[data-id="yours"]')).toHaveValue("quali")
     expect(fake.asked).toContain("GET setup/touring/tri/quali")
+  })
+
+  test("holds the search while any setup is still being read, after a car change too", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, { ...reads, readDelayFor: { touring: 800, packed: 4000 } })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(find(page)).toBeDisabled()
+    await page.getByLabel("Car", { exact: true }).selectOption("packed")
+    // The first car's setup arrives while the second's is still on its way.
+    await expect.poll(() => fake.read).toBe(1)
+    await expect(find(page)).toBeDisabled()
+    await expect(find(page)).toBeEnabled({ timeout: 8000 })
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+  })
+
+  test("keeps the setup chosen across another layout of the same track", async ({ page }) => {
+    const fake = await telemetrist(page, reads)
+    await page.goto("./")
+    await choose(page, "touring", "tri/oval")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+    await page.locator('[data-id="yours"]').selectOption("quali")
+    await expect(find(page)).toBeEnabled()
+    const asked = fake.asked.length
+    await page.getByLabel("Track", { exact: true }).selectOption("tri/short")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("quali")
+    expect(fake.asked.slice(asked).filter((a) => a.startsWith("GET setup/"))).toEqual([])
+  })
+
+  test("compares with a setup saved in the garage once the driver checks again", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, { ...reads, setups: [] })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await find(page).click()
+    await expect(page.locator(".lap")).toBeVisible()
+    fake.setups = ["race"]
+    await page.locator('[data-id="lookup"]').click()
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+  })
+
+  test("says when the setup compared with is gone, and what it writes over instead", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, reads)
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await page.locator('[data-id="yours"]').selectOption("quali")
+    await expect(find(page)).toBeEnabled()
+    await find(page).click()
+    await expect(page.locator(".why")).toBeVisible()
+    fake.setups = ["race"]
+    await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+    await expect(
+      shown(page, "quali is no longer among your setups, so LapSeer writes these over"),
+    ).toBeVisible()
   })
 })

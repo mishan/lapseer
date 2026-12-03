@@ -15,8 +15,9 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
   const unread: string[] = []
   const choose = (s: RatioSetting, key: string): RatioSetting => {
     const v = values[key]
-    if (v === undefined) return s
-    const c = s.setting ? s.choices[v] : undefined
+    // A setting the setup can't change, as wings and balance without a range are.
+    if (v === undefined || !s.setting) return s
+    const c = s.choices[v]
     if (!Number.isInteger(v) || !c) {
       unread.push(key)
       return s

@@ -50,12 +50,12 @@ export interface Plan {
   assumptions: string[]
 }
 
-/** The search's options for these: the calibration, the tow, fuel and ballast. */
 /** The car as the driver runs it, when the options give their setup. */
 export function theirs(car: Car, o: PlanOptions): { car: Car; unread: string[] } {
   return o.base ? withBase(car, o.base) : { car, unread: [] }
 }
 
+/** The search's options for these: the calibration, the tow, fuel and ballast. */
 export function searchOptions(o: PlanOptions): SearchOptions {
   const { calibration } = o
   return {
