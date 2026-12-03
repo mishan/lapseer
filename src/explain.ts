@@ -5,7 +5,7 @@
  */
 
 import type { Car } from "./car.js"
-import { type Plan, type PlanOptions, searchOptions } from "./plan.js"
+import { type Plan, type PlanOptions, searchOptions, theirs } from "./plan.js"
 import { stepsOf } from "./search.js"
 import { ownSetup, type Setup, simulate } from "./sim.js"
 import type { LapTrack } from "./track.js"
@@ -40,13 +40,14 @@ const falls = (gears: number[]) => gears.every((r, i) => i === 0 || r < gears[i 
 const ratio = (label: string, r: number) => (label ? `${label} (${r.toFixed(3)})` : r.toFixed(3))
 
 export function explain(
-  car: Car,
+  given: Car,
   track: LapTrack,
   plan: Plan,
   o: PlanOptions = {},
   every = 20,
 ): Explained {
   const options = searchOptions(o)
+  const { car } = theirs(given, o)
   const setup = plan.ratios
   const time = (s: Setup) => (falls(s.gears) ? simulate(car, s, track, options).time : undefined)
   const curve = (

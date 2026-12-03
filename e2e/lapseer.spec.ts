@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs"
 import { expect, type Page, test } from "@playwright/test"
 
-import { stakes } from "../web/src/charts.js"
+import { curveChart, flat, stakes } from "../web/src/charts.js"
 import { lap } from "../web/src/show.js"
 import { content, expected, shortLine } from "./fixtures.js"
 
@@ -403,7 +403,7 @@ test("marks a worth taken against a value of the car's its setup doesn't offer",
   page,
 }) => {
   await search(page, "offgrid")
-  await expect(page.locator("tbody tr", { hasText: "Final drive" })).toContainText(" s *")
+  await expect(page.locator("tbody tr", { hasText: "Final drive" })).toHaveText(/ \*$/)
   await expect(
     shown(page, "Against the car's own value, which its setup doesn't offer"),
   ).toBeVisible()
@@ -419,12 +419,26 @@ test("shows why: each setting's stake and curve, and the gap round the lap, as t
   const want = expected("touring", "ring", { raceLaps: 5 })
   await search(page)
   await expect(page.locator(".why")).toBeVisible()
-  const ranked = stakes(want.explained.curves)
+  // The ring has settings that lap alike at every value: named, not charted.
+  const charted = want.explained.curves.filter((c) => !flat(c))
+  const still = want.explained.curves.filter(flat)
+  expect(still.length).toBeGreaterThan(0)
+  await expect(
+    shown(
+      page,
+      `Made no difference here, whatever its value: ${still.map((c) => curveChart(c).name).join(", ")}.`,
+    ),
+  ).toBeVisible()
+  // Worth nothing reads as none, not a row of zeros.
+  await expect(
+    page.locator("tbody tr", { hasText: "Brake balance" }).locator("td").last(),
+  ).toHaveText("none")
+  const ranked = stakes(charted)
   await expect(page.locator(".stake-name")).toHaveText(ranked.map((s) => s.name))
   await expect(page.locator(".stake-value")).toHaveText(
     ranked.map((s) => `${s.spread.toFixed(3)} s`),
   )
-  await expect(page.locator(".curves figure figcaption")).toHaveCount(want.explained.curves.length)
+  await expect(page.locator(".curves figure figcaption")).toHaveCount(charted.length)
   // Ahead of the car's own by what the lap times say, at the line.
   const gained = want.plan.baselineLapTime - want.plan.lapTime
   await expect(page.locator(".chart.wide .end-label")).toHaveText(
@@ -432,9 +446,7 @@ test("shows why: each setting's stake and curve, and the gap round the lap, as t
   )
   // Every value in the tables, without hovering.
   await page.getByText("The charts as tables").click()
-  await expect(page.locator(".chart-tables td", { hasText: "chosen" })).toHaveCount(
-    want.explained.curves.length,
-  )
+  await expect(page.locator(".chart-tables td", { hasText: "chosen" })).toHaveCount(charted.length)
   // Every point the gap chart plots, a row each under the header.
   await expect(page.locator(".chart-tables table").last().locator("tr")).toHaveCount(
     want.explained.gap.length + 1,

@@ -5,7 +5,7 @@
  */
 
 import type { Curve, GapPoint } from "../../src/explain.js"
-import { type CurveChart, curveChart, gapChart, stakes, tick, ticks } from "./charts.js"
+import { type CurveChart, curveChart, flat, gapChart, stakes, tick, ticks } from "./charts.js"
 
 const SVG = "http://www.w3.org/2000/svg"
 
@@ -306,10 +306,17 @@ function tables(curves: readonly Curve[], gap: readonly GapPoint[]) {
 }
 
 /** Why the setup is what it is: the three charts, and their tables. */
-export function whyCharts(curves: readonly Curve[], gap: readonly GapPoint[], tie: number) {
+export function whyCharts(all: readonly Curve[], gap: readonly GapPoint[], tie: number) {
+  const curves = all.filter((c) => !flat(c))
+  const still = all.filter(flat).map((c) => curveChart(c).name)
   const section = html("section", "why")
   section.append(html("h2", "", "Why these"))
-  section.append(stakeFigure(curves), gapFigure(gap))
+  if (curves.length > 0) section.append(stakeFigure(curves))
+  if (still.length > 0)
+    section.append(
+      html("p", "hint", `Made no difference here, whatever its value: ${still.join(", ")}.`),
+    )
+  section.append(gapFigure(gap))
   const grid = html("div", "curves")
   for (const curve of curves) grid.append(curveFigure(curve, tie))
   if (curves.length > 0)

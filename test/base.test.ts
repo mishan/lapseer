@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest"
+
+import { withBase } from "../src/base.js"
+import { carFromFiles } from "../src/car.js"
+import { explain } from "../src/explain.js"
+import { fileValues, mergeSetup, plan, readSetup } from "../src/plan.js"
+import { ownSetup, simulate } from "../src/sim.js"
+import { trackFromLine } from "../src/track.js"
+import { CAR } from "./support/car-files.js"
+import { walk } from "./support/fast-lane.js"
+
+const files = new Map(
+  Object.entries(CAR).map(([k, v]) => [k, Uint8Array.from(Buffer.from(v, "latin1"))]),
+)
+const car = carFromFiles("touring", files)
+const track = trackFromLine(
+  walk([
+    { straight: 600 },
+    { turn: "left", degrees: 180, radius: 40 },
+    { straight: 300 },
+    { turn: "left", degrees: 90, radius: 25 },
+  ]),
+)
+const SAVED =
+  "[CAR]\r\nMODEL=touring\r\n\r\n[front_bias]\r\nVALUE=80 ; the driver's\r\n[WING_1]\r\nVALUE=3\r\nVALUE=7\r\n[TYRES]\r\nVALUE=x\r\n"
+
+describe("a saved setup", () => {
+  it("reads as the game does: any case, comments cut, the last value counting, nothing that isn't a number", () => {
+    expect(readSetup(SAVED)).toEqual({ FRONT_BIAS: 80, WING_1: 7 })
+  })
+
+  it("reads back every value a merged setup was given", () => {
+    const p = plan(car, track, "test")
+    expect(readSetup(mergeSetup(SAVED, fileValues(p)))).toMatchObject(fileValues(p))
+  })
+})
+
+describe("comparing with the driver's setup", () => {
+  const found = plan(car, track, "test")
+  const values = fileValues(found)
+
+  it("makes its gearing, balance and wings the car's own", () => {
+    const { car: theirs, unread } = withBase(car, values)
+    expect(unread).toEqual([])
+    expect(ownSetup(theirs)).toEqual({ gears: found.ratios.gears, final: found.ratios.final })
+    expect(theirs.brakes.frontShare).toBeCloseTo(found.values.FRONT_BIAS! / 100, 9)
+    expect(theirs.wings.find((w) => w.setting)?.angle).toBe(found.values.WING_1)
+  })
+
+  // Within a tie the search keeps the car's own, so the best setup, given as the driver's, is found again.
+  it("finds nothing to change in a setup that's already the best, and measures the gap from it", () => {
+    const again = plan(withBase(car, values).car, track, "test")
+    expect(again.values).toEqual(found.values)
+    expect(again.baselineLapTime).toBeCloseTo(found.lapTime, 9)
+    for (const w of Object.values(again.worth)) expect(w).toBeCloseTo(0, 9)
+  })
+
+  it("compares with the driver's setup when the options give it, and says what it couldn't read", () => {
+    const given = plan(car, track, "test", { base: values })
+    expect(given.baselineLapTime).toBeCloseTo(found.lapTime, 9)
+    const odd = plan(car, track, "test", { base: { ...values, FRONT_BIAS: 50 } })
+    expect(odd.assumptions).toContain(
+      "your setup's FRONT_BIAS isn't one the car offers; compared with the car's own",
+    )
+  })
+
+  it("explains against the driver's setup: no gap from a setup that's already the best", () => {
+    const given = plan(car, track, "test", { base: values })
+    const { gap } = explain(car, track, given, { base: values })
+    for (const g of gap) expect(g.seconds).toBeCloseTo(0, 9)
+  })
+
+  it("times the car's default against a setup it would change", () => {
+    const own = simulate(car, ownSetup(car), track, {}).time
+    expect(plan(withBase(car, {}).car, track, "test").baselineLapTime).toBeCloseTo(own, 9)
+  })
+
+  it.each([
+    ["a gear choice past the list", { INTERNAL_GEAR_4: 9 }, "INTERNAL_GEAR_4"],
+    ["a final drive that isn't a choice", { FINAL_RATIO: 1.5 }, "FINAL_RATIO"],
+    ["a balance outside its range", { FRONT_BIAS: 50 }, "FRONT_BIAS"],
+    ["a wing outside its range", { WING_1: 40 }, "WING_1"],
+  ])("leaves %s as the car's own, and says so", (_, given, key) => {
+    const { car: theirs, unread } = withBase(car, given)
+    expect(unread).toEqual([key])
+    expect(theirs).toEqual(car)
+  })
+})

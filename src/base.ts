@@ -1,0 +1,60 @@
+/**
+ * A car as the driver runs it: a saved setup's gearing, brake balance and
+ * wings as the car's own, so the search compares with the setup they race,
+ * keeps to it where a choice gains nothing, and measures the gap from it.
+ */
+
+import type { Car, RatioSetting } from "./car.js"
+
+/**
+ * The car with `values`, a setup file's by section, as its own. A value that
+ * names no choice the car offers is left as the car's own and listed in
+ * `unread`, so the comparison says what it couldn't take.
+ */
+export function withBase(car: Car, values: Record<string, number>): { car: Car; unread: string[] } {
+  const unread: string[] = []
+  const choose = (s: RatioSetting, key: string): RatioSetting => {
+    const v = values[key]
+    if (v === undefined) return s
+    const c = s.setting ? s.choices[v] : undefined
+    if (!Number.isInteger(v) || !c) {
+      unread.push(key)
+      return s
+    }
+    return { ...s, own: c.ratio, default: v, snapped: false }
+  }
+
+  let gears = car.gears
+  if (gears.kind === "each")
+    gears = { ...gears, gears: gears.gears.map((g, i) => choose(g, `INTERNAL_GEAR_${i + 2}`)) }
+  else if (values.GEARSET !== undefined) {
+    const at = gears.sets.findIndex((s) => s.setting === values.GEARSET)
+    if (at < 0) unread.push("GEARSET")
+    else gears = { ...gears, own: gears.sets[at]!.ratios, default: at, snapped: false }
+  }
+
+  let brakes = car.brakes
+  const bias = car.ranges.frontBias
+  const percent = bias && values[bias.setting]
+  if (bias && percent !== undefined) {
+    if (percent >= bias.min && percent <= bias.max)
+      brakes = { ...brakes, frontShare: percent / 100 }
+    else unread.push(bias.setting)
+  }
+
+  const wings = car.wings.map((w) => {
+    const range = w.setting
+    const angle = range && values[range.setting]
+    if (!range || angle === undefined) return w
+    if (angle < range.min || angle > range.max) {
+      unread.push(range.setting)
+      return w
+    }
+    return { ...w, angle }
+  })
+
+  return {
+    car: { ...car, gears, final: choose(car.final, "FINAL_RATIO"), brakes, wings },
+    unread,
+  }
+}

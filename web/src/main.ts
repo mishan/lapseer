@@ -435,7 +435,9 @@ function results(
             h(
               "td",
               { class: "num" },
-              r.worth === undefined ? "" : `${r.worth.toFixed(3)} s${r.unoffered ? " *" : ""}`,
+              r.worth === undefined
+                ? ""
+                : `${Math.abs(r.worth) < 0.0005 ? "none" : `${r.worth.toFixed(3)} s`}${r.unoffered ? " *" : ""}`,
             ),
           ),
         ),

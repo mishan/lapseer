@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { curveChart, gapChart, stakes, tick, ticks } from "../../web/src/charts.js"
+import { curveChart, flat, gapChart, stakes, tick, ticks } from "../../web/src/charts.js"
 
 describe("the result's charts", () => {
   const curves = [
@@ -56,6 +56,30 @@ describe("the result's charts", () => {
     [-0.02, "−0.02"],
   ])("labels a tick at %d as %s", (v, want) => {
     expect(tick(v)).toBe(want)
+  })
+
+  it("finds a setting flat when every value laps alike to the thousandth", () => {
+    expect(curves.map(flat)).toEqual([false, false, true])
+    expect(
+      flat({
+        setting: "x",
+        chosen: 0,
+        points: [
+          { label: "a", time: 90 },
+          { label: "b", time: 90.0004 },
+        ],
+      }),
+    ).toBe(true)
+    expect(
+      flat({
+        setting: "x",
+        chosen: 0,
+        points: [
+          { label: "a", time: 90 },
+          { label: "b", time: 90.001 },
+        ],
+      }),
+    ).toBe(false)
   })
 
   it("puts the gap in kilometers", () => {
