@@ -6,6 +6,7 @@
  */
 
 import { type Car, carFromArchive, carFromFiles } from "../../src/car.js"
+import { explain } from "../../src/explain.js"
 import { plan } from "../../src/plan.js"
 import { type LapTrack, trackFromLine } from "../../src/track.js"
 import type { Event, Inputs } from "./state.js"
@@ -21,9 +22,39 @@ export interface Job {
 }
 
 export type Reply = Extract<Event, { kind: "reply" }>
+export type Explaining = Extract<Event, { kind: "explained" }>
 
-export function run({ job, inputs, car, line }: Job): Reply {
-  const reply = (result: Reply["result"]): Reply => ({ kind: "reply", job, inputs, result })
+/**
+ * The plan, posted as soon as it's found; then why it chose what it did,
+ * which takes about half as long again and only draws the charts.
+ */
+export function runAll(j: Job, post: (message: Reply | Explaining) => void) {
+  const { reply, read } = search(j)
+  post(reply)
+  if (!reply.result.ok || !read) return
+  try {
+    post({
+      kind: "explained",
+      job: j.job,
+      explained: explain(read.car, read.track, reply.result.plan, j.inputs.options),
+    })
+  } catch {
+    // The setup stands without its charts.
+    post({ kind: "explained", job: j.job, explained: null })
+  }
+}
+
+export function run(j: Job): Reply {
+  return search(j).reply
+}
+
+function search({ job, inputs, car, line }: Job): {
+  reply: Reply
+  read?: { car: Car; track: LapTrack }
+} {
+  const reply = (result: Reply["result"]) => ({
+    reply: { kind: "reply" as const, job, inputs, result },
+  })
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
   let read: { car: Car; track: LapTrack }
   try {
@@ -35,7 +66,10 @@ export function run({ job, inputs, car, line }: Job): Reply {
     return reply({ ok: false, refused: true, message: message(e) })
   }
   try {
-    return reply({ ok: true, plan: plan(read.car, read.track, inputs.track, inputs.options) })
+    return {
+      ...reply({ ok: true, plan: plan(read.car, read.track, inputs.track, inputs.options) }),
+      read,
+    }
   } catch (e) {
     return reply({
       ok: false,

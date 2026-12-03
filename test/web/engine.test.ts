@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { plan } from "../../src/plan.js"
 import { carFromFiles } from "../../src/car.js"
 import { trackFromLine } from "../../src/track.js"
-import { run } from "../../web/src/engine.js"
+import { run, runAll } from "../../web/src/engine.js"
 import { pack as packFiles } from "../support/acd.js"
 import { CAR } from "../support/car-files.js"
 import { circle } from "../support/fast-lane.js"
@@ -48,4 +48,23 @@ describe("a run in the background worker", () => {
       message: expect.stringMatching(why),
     })
   })
+})
+
+it("posts the plan, then why it chose what it did, for the same job", () => {
+  const posts: unknown[] = []
+  runAll({ job: 4, inputs, car: { files }, line }, (m) => posts.push(m))
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).toMatchObject({ kind: "reply", job: 4, result: { ok: true } })
+  expect(posts[1]).toMatchObject({ kind: "explained", job: 4 })
+  const { explained } = posts[1] as { explained: { curves: unknown[]; gap: unknown[] } }
+  expect(explained.curves.length).toBeGreaterThan(0)
+  expect(explained.gap.length).toBeGreaterThan(1)
+})
+
+it("explains nothing for a car it refused", () => {
+  const posts: unknown[] = []
+  runAll({ job: 5, inputs, car: { acd: new Uint8Array(8) }, line }, (m) => posts.push(m))
+  expect(posts).toEqual([
+    expect.objectContaining({ kind: "reply", result: expect.objectContaining({ ok: false }) }),
+  ])
 })

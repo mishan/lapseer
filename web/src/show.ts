@@ -11,6 +11,22 @@ export interface Row {
   unoffered?: true
 }
 
+/** A setting by the name the setup screen gives it, from its setup.ini section. */
+export function settingName(key: string): string {
+  const gear = /^GEAR_(\d+)$/.exec(key)
+  const wing = /^WING_(\d+)$/.exec(key)
+  if (gear) return `Gear ${gear[1]}`
+  if (wing) return `Wing ${wing[1]}`
+  return (
+    {
+      gearSet: "Gear set",
+      FINAL_GEAR_RATIO: "Final drive",
+      FRONT_BIAS: "Brake balance",
+      FUEL: "Fuel",
+    }[key] ?? key
+  )
+}
+
 const ratio = (r: number | undefined) => (r === undefined ? "" : ` (${r.toFixed(3)})`)
 
 export function rows(p: Plan): Row[] {

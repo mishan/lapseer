@@ -47,9 +47,10 @@ export interface Plan {
   assumptions: string[]
 }
 
-export function plan(car: Car, track: LapTrack, trackName: string, o: PlanOptions = {}): Plan {
+/** The search's options for these: the calibration, the tow, fuel and ballast. */
+export function searchOptions(o: PlanOptions): SearchOptions {
   const { calibration } = o
-  const search: SearchOptions = {
+  return {
     ...(calibration?.power === undefined ? {} : { power: calibration.power }),
     ...(calibration?.drag === undefined ? {} : { drag: calibration.drag }),
     ...(calibration?.tow ? { towCurve: calibration.tow } : {}),
@@ -59,7 +60,11 @@ export function plan(car: Car, track: LapTrack, trackName: string, o: PlanOption
     ...(o.fuel === undefined ? {} : { fuel: o.fuel }),
     ...(o.ballast === undefined ? {} : { ballast: o.ballast }),
   }
-  const found = optimize(car, track, search)
+}
+
+export function plan(car: Car, track: LapTrack, trackName: string, o: PlanOptions = {}): Plan {
+  const { calibration } = o
+  const found = optimize(car, track, searchOptions(o))
   const race = fuelFor(car, found.lap, found.towLap, o)
   const assumptions = [
     ...found.assumptions,

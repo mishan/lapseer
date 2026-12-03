@@ -1,5 +1,5 @@
 /** Laps closer than this, seconds, are as fast; the choice nearer the car's own wins. */
-const TIE = 0.01
+export const TIE = 0.01
 
 export interface Candidate<T> {
   at: T

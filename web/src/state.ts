@@ -5,6 +5,7 @@
  * out the effects this returns.
  */
 
+import type { Explained } from "../../src/explain.js"
 import type { Plan, PlanOptions } from "../../src/plan.js"
 
 /** What a run is of: a result belongs to exactly these. */
@@ -17,7 +18,7 @@ export interface Inputs {
 export type Run =
   | { kind: "idle" }
   | { kind: "running"; job: number; inputs: Inputs }
-  | { kind: "found"; job: number; inputs: Inputs; plan: Plan }
+  | { kind: "found"; job: number; inputs: Inputs; plan: Plan; explained?: Explained | null }
   | { kind: "failed"; job: number; inputs: Inputs; refused: boolean; message: string }
 
 export interface State {
@@ -41,6 +42,8 @@ export type Event =
       inputs: Inputs
       result: { ok: true; plan: Plan } | { ok: false; refused: boolean; message: string }
     }
+  /** Why the plan chose what it did, which comes after the plan itself; null when it couldn't be worked out. */
+  | { kind: "explained"; job: number; explained: Explained | null }
 
 /** What the page must do: start the worker on a job, or stop the one running. */
 export type Effect = { kind: "start"; job: number; inputs: Inputs } | { kind: "stop" }
@@ -71,6 +74,12 @@ export function update(state: State, event: Event): { state: State; effects: Eff
         state: { ...state, job, run: { kind: "running", job, inputs } },
         effects: [...stop, { kind: "start", job, inputs }],
       }
+    }
+    case "explained": {
+      const run = state.run
+      // Only for the result it explains: a late one for an older job changes nothing.
+      if (run.kind !== "found" || run.job !== event.job) return { state, effects: [] }
+      return { state: { ...state, run: { ...run, explained: event.explained } }, effects: [] }
     }
     case "cancel":
       return { state: { ...state, run: { kind: "idle" } }, effects: stop }
