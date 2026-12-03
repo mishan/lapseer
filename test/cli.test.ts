@@ -36,7 +36,9 @@ async function run(...argv: string[]) {
   return { code, out, err }
 }
 
-describe("the command line", () => {
+// Each runs whole searches through the command line: a few seconds here, and
+// two or three times that on CI's runners.
+describe("the command line", { timeout: 20_000 }, () => {
   it("prints the gearing that laps fastest, named by setup.ini section", async () => {
     const { code, out } = await run("--car", carDir, "--track", layout)
     expect(code).toBe(0)
@@ -74,6 +76,20 @@ describe("the command line", () => {
     const gripped = JSON.parse(out)
     expect(gripped.lapTime).toBeGreaterThan(plain.lapTime)
     expect(gripped.assumptions).toContain("braking and traction grip as the car's files state them")
+  })
+
+  it("keeps the rear grippier by the percent asked, and says so", async () => {
+    const plain = JSON.parse((await run("--car", carDir, "--track", layout)).out)
+    const kept = JSON.parse(
+      (await run("--car", carDir, "--track", layout, "--understeer", "30")).out,
+    )
+    const share = (r: { ratios: { arb: { front: number; rear: number } } }) =>
+      r.ratios.arb.front / (r.ratios.arb.front + r.ratios.arb.rear)
+    expect(share(kept)).toBeGreaterThan(share(plain))
+    expect(kept.assumptions).toContain(
+      "the rear kept 30% more cornering grip than it uses, so the front reaches its limit first, as you asked",
+    )
+    expect(plain.assumptions.join()).not.toContain("kept")
   })
 
   it("fuels a race of so many laps, 10% over the sim's burn and a lap in reserve", async () => {
@@ -218,6 +234,7 @@ describe("the command line", () => {
     [["--car", "x", "--track", "y", "--fuel", "lots"], /--fuel needs a number/],
     [["--car", "x", "--track", "y", "--wing", "3"], /Unknown option '--wing'/],
     [["--car", "x", "--track", "y", "--fuel", " "], /--fuel needs a number/],
+    [["--car", "x", "--track", "y", "--understeer=-5"], /--understeer needs a number from 0 up/],
     [
       ["--car", "x", "--track", "y", "--tow-weight", "1.5"],
       /--tow-weight needs a number from 0 to 1/,

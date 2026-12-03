@@ -48,6 +48,8 @@ export interface Setup {
   frontShare?: number
   /** Degrees, by the setup.ini section that sets each wing; a wing's own where absent. */
   wingAngles?: Record<string, number>
+  /** Anti-roll bars, N/m; the car's own where absent. */
+  arb?: { front: number; rear: number }
 }
 
 export interface SimOptions {
@@ -63,6 +65,12 @@ export interface SimOptions {
   grip?: number
   /** Calibration: cornering grip's multiplier by speed, m/s, on top of `grip`. */
   cornerGrip?: Lut
+  /**
+   * Share of cornering grip the rear keeps over what it uses, so the front
+   * reaches its limit first: the driver's margin against oversteer, which a
+   * steady-state lap can't feel. None when absent: the car as balanced as it is.
+   */
+  understeer?: number
 }
 
 export interface Lap {
@@ -251,13 +259,13 @@ export function forces(car: Car, setup: Setup, o: SimOptions = {}) {
   const bodyFront = (m * car.frontWeight - hubs.front) / sprung
   const axis = bodyFront * sf.rollCenter + (1 - bodyFront) * sr.rollCenter
   /** N m a radian: springs and bar together, in series with the tires. */
-  const stiffness = (s: Suspension, t: Tire) => {
-    const body = (s.spring / 2 + s.arb) * s.track ** 2
+  const stiffness = (s: Suspension, t: Tire, arb: number) => {
+    const body = (s.spring / 2 + arb) * s.track ** 2
     const tires = (t.rate / 2) * s.track ** 2
     return (body * tires) / (body + tires)
   }
-  const kf = stiffness(sf, car.tires.front)
-  const kr = stiffness(sr, car.tires.rear)
+  const kf = stiffness(sf, car.tires.front, setup.arb?.front ?? sf.arb)
+  const kr = stiffness(sr, car.tires.rear, setup.arb?.rear ?? sr.arb)
   /**
    * Load each axle's outside tire gains, and its inside loses (or the other way when negative), turning at
    * `lateral` with `front` and `rear` on each tire. An axle with a tire
@@ -343,7 +351,7 @@ export function forces(car: Car, setup: Setup, o: SimOptions = {}) {
     }
     return {
       front: of(capacity.front, car.frontWeight),
-      rear: of(capacity.rear, 1 - car.frontWeight),
+      rear: of(capacity.rear / (1 + (o.understeer ?? 0)), 1 - car.frontWeight),
     }
   }
   /** The most the driven axles can pull, each with what its own share of the turn leaves. */
@@ -505,7 +513,15 @@ export function simulate(car: Car, setup: Setup, track: LapTrack, o: SimOptions 
   limits.set(car, byTrack)
   const byInputs = byTrack.get(track) ?? new Map<string, number[]>()
   byTrack.set(track, byInputs)
-  const inputs = JSON.stringify([o.fuel, o.ballast, o.grip, o.cornerGrip, setup.wingAngles])
+  const inputs = JSON.stringify([
+    o.fuel,
+    o.ballast,
+    o.grip,
+    o.cornerGrip,
+    o.understeer,
+    setup.wingAngles,
+    setup.arb,
+  ])
   const corner =
     byInputs.get(inputs) ??
     points.map((_, i) => {

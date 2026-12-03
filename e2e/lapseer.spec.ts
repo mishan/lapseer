@@ -204,6 +204,21 @@ test("passes a race in minutes and the server's fuel rate to the engine", async 
   expect((await download(page)).text).toBe(want.saved)
 })
 
+test("keeps the rear grippier by the margin typed, and says so", async ({ page }) => {
+  const base = baseValues("touring")
+  const want = expected("touring", "ring", { understeer: 0.3, base })
+  expect(want.plan.lapTime).not.toBe(expected("touring", "ring", { base }).plan.lapTime)
+  await pickCar(page, "touring")
+  await pickTrack(page, "ring")
+  await page.locator('[data-id="understeer"]').fill("30")
+  await page.locator('[data-id="understeer"]').blur()
+  await yours(page, "base.ini")
+  await find(page).click()
+  await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
+  await expect(shown(page, "the rear kept 30% more cornering grip than it uses")).toBeAttached()
+  expect((await download(page)).text).toBe(want.saved)
+})
+
 test("searches the layout chosen, and files the setup under the track's own folder", async ({
   page,
 }) => {

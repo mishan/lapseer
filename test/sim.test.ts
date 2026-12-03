@@ -1366,3 +1366,27 @@ describe("every lap, over random cars and tracks", () => {
     expect(Math.abs(lap(c, finer).time / lap(c, t).time - 1)).toBeLessThan(0.01)
   })
 })
+
+// The corner limits are kept by car and track: an answer must never depend on what was timed before.
+it.each([
+  ["a margin against oversteer", {}, { understeer: 0.3 }],
+  ["other anti-roll bars", { arb: { front: 60_000, rear: 0 } }, {}],
+  ["more grip", {}, { grip: 1.2 }],
+])("times a lap with %s as on a car never timed before", (_, extra, o) => {
+  const sensitive = (t: Tire) => ({ ...t, lsExpY: 0.8 })
+  const make = () => {
+    const c = car()
+    return { ...c, tires: { front: sensitive(c.tires.front), rear: sensitive(c.tires.rear) } }
+  }
+  // A straight into a hairpin: the hairpin's limit sets the braking.
+  const bend = track([
+    ...Array.from({ length: 300 }, () => flat),
+    ...Array.from({ length: 50 }, () => ({ ...flat, curvature: 1 / 30 })),
+  ])
+  const used = make()
+  const plain = lap(used, bend)
+  const after = simulate(used, { ...ownSetup(used), ...extra }, bend, o).time
+  const fresh = make()
+  expect(after).not.toBe(plain.time)
+  expect(after).toBe(simulate(fresh, { ...ownSetup(fresh), ...extra }, bend, o).time)
+})

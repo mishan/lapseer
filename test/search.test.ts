@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Car, RatioSetting } from "../src/car.js"
-import { pick } from "../src/pick.js"
+import { pick, TIE } from "../src/pick.js"
 import { optimize } from "../src/search.js"
 import { type Setup, simulate } from "../src/sim.js"
 import type { LapTrack } from "../src/track.js"
@@ -434,5 +434,87 @@ describe("choosing among laps as fast as each other", () => {
       { at: "far", score: 9.984, distance: 2 },
     ]
     expect(pick(candidates, 9.984).at).toBe("near")
+  })
+})
+
+describe("searching a car's anti-roll bars", () => {
+  const bars = { min: 5000, max: 40_000, step: 5000 }
+  /** The box car alike at both ends, its tires losing grip with load, its own bars 20000 front and 10000 rear. */
+  const even = (clicks = false) => {
+    const c = box()
+    const sensitive = (t: Car["tires"]["front"]) => ({ ...t, lsExpY: 0.8 })
+    const flag = clicks ? { clicks: true as const } : {}
+    return {
+      ...c,
+      tires: { front: sensitive(c.tires.front), rear: sensitive(c.tires.rear) },
+      ranges: {
+        arbFront: { setting: "ARB_FRONT", ...bars, ...flag },
+        arbRear: { setting: "ARB_REAR", ...bars, ...flag },
+      },
+    }
+  }
+  const bend = track(Array.from({ length: 471 }, () => ({ ...flat, curvature: 1 / 150 })))
+  const share = (found: ReturnType<typeof optimize>) =>
+    found.setup.arb!.front / (found.setup.arb!.front + found.setup.arb!.rear)
+
+  it("finds bars no pair the setup offers laps faster than by more than a tie", () => {
+    const c = even()
+    const found = optimize(c, bend)
+    expect(found.setup.arb).not.toEqual({ front: 20_000, rear: 10_000 })
+    for (let front = bars.min; front <= bars.max; front += bars.step)
+      for (let rear = bars.min; rear <= bars.max; rear += bars.step)
+        expect(
+          simulate(c, { ...found.setup, arb: { front, rear } }, bend).time,
+          `${front}/${rear}`,
+        ).toBeGreaterThanOrEqual(found.lap.time - TIE)
+  })
+
+  it("keeps the rear grippier as the margin asks, at a cost in lap time", () => {
+    const found = [0, 0.1, 0.3].map((understeer) => optimize(even(), bend, { understeer }))
+    for (let i = 1; i < found.length; i++) {
+      expect(share(found[i]!)).toBeGreaterThanOrEqual(share(found[i - 1]!))
+      expect(found[i]!.lap.time).toBeGreaterThan(found[i - 1]!.lap.time)
+    }
+    expect(share(found[2]!)).toBeGreaterThan(share(found[0]!))
+  })
+
+  it("leaves the car's own bars where no corner asks for grip", () => {
+    const found = optimize(even(), oval)
+    expect([found.values.ARB_FRONT, found.values.ARB_REAR]).toEqual([20_000, 10_000])
+    expect([found.worth.ARB_FRONT, found.worth.ARB_REAR]).toEqual([0, 0])
+  })
+
+  it("searches the one bar the setup offers, the other held exactly as the car has it", () => {
+    const c = even()
+    const rear = 10_000.000000001
+    const front = {
+      ...c,
+      ranges: { arbFront: c.ranges.arbFront },
+      suspension: { ...c.suspension, rear: { ...c.suspension.rear, arb: rear } },
+    }
+    const found = optimize(front, bend)
+    expect(found.setup.arb!.rear).toBe(rear)
+    expect(found.setup.arb!.front).not.toBe(20_000)
+    expect(found.worth.ARB_FRONT).toBeGreaterThan(0)
+  })
+
+  it("holds a bar the setup sets by clicks as its click", () => {
+    const found = optimize(even(true), bend)
+    expect(found.values.ARB_FRONT).toBe(found.setup.arb!.front / 5000 - 1)
+    expect(found.values.ARB_REAR).toBe(found.setup.arb!.rear / 5000 - 1)
+  })
+
+  it("searches from the nearest pair the setup offers when the car's own bar is off its steps", () => {
+    const c = even()
+    const off = {
+      ...c,
+      suspension: { ...c.suspension, front: { ...c.suspension.front, arb: 21_000 } },
+    }
+    const found = optimize(off, bend)
+    const steps = new Set([5000, 10_000, 15_000, 20_000, 25_000, 30_000, 35_000, 40_000])
+    expect(steps.has(found.values.ARB_FRONT!) && steps.has(found.values.ARB_REAR!)).toBe(true)
+    expect(found.setup.arb).toEqual({ front: found.values.ARB_FRONT, rear: found.values.ARB_REAR })
+    expect(found.lap.time).toBeCloseTo(optimize(even(), bend).lap.time, 9)
+    expect(found.unoffered).toContain("ARB_FRONT")
   })
 })

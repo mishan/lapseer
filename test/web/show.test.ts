@@ -5,7 +5,16 @@ import { lap, rows } from "../../web/src/show.js"
 
 it("names each setting as the setup screen does, gearing first, with the ratio chosen and what it's worth", () => {
   const plan = {
-    values: { FUEL: 34, WING_1: 4, FRONT_BIAS: 78, FINAL_GEAR_RATIO: 11, GEAR_10: 1, GEAR_6: 12 },
+    values: {
+      FUEL: 34,
+      ARB_REAR: 2,
+      WING_1: 4,
+      ARB_FRONT: 32600,
+      FRONT_BIAS: 78,
+      FINAL_GEAR_RATIO: 11,
+      GEAR_10: 1,
+      GEAR_6: 12,
+    },
     gearSet: 2,
     ratios: { gears: [3, 2, 1.6, 1.3, 1.1, 0.95, 0.9, 0.85, 0.8, 0.75], final: 4.1 },
     worth: { gearSet: 0.4, GEAR_6: 0.31, FINAL_GEAR_RATIO: 0.2, FRONT_BIAS: 0.05, WING_1: 0 },
@@ -17,6 +26,8 @@ it("names each setting as the setup screen does, gearing first, with the ratio c
     { setting: "Final drive", value: "choice 11 (4.100)", worth: 0.2 },
     { setting: "Brake balance", value: "78% front", worth: 0.05 },
     { setting: "Wing 1", value: "4", worth: 0 },
+    { setting: "Front anti-roll bar", value: "32600" },
+    { setting: "Rear anti-roll bar", value: "2" },
     { setting: "Fuel", value: "34 L" },
   ])
 })

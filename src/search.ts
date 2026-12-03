@@ -1,12 +1,12 @@
 /**
  * The setup that laps fastest, from what the car's setup offers: each gear
- * the lap uses and the final drive, then the brake balance and the wings
- * with that gearing, then the gearing again with those, until a round
+ * the lap uses and the final drive, then the wings, the anti-roll bars and
+ * the brake balance with that gearing, then the gearing again with those, until a round
  * changes nothing. A gear the lap never reaches stays where it is, as
  * nothing here can tell what it's worth, unless one below it must pass it.
  */
 
-import { type Car, type Lut, lut, type Range, type RatioSetting } from "./car.js"
+import { type Car, type Lut, lut, type Range, type RatioSetting, stored } from "./car.js"
 import { type Lap, type Setup, type SimOptions, simulate } from "./sim.js"
 import { bestGearbox, exposure } from "./gearbox.js"
 import { type Candidate, pick } from "./pick.js"
@@ -23,7 +23,7 @@ export interface SearchOptions extends SimOptions {
 
 export interface Found {
   setup: Setup
-  /** setup.ini sections searched, changed or not: for a ratio, the index of its choice; for a range, its value. */
+  /** setup.ini sections searched, changed or not, as a setup file holds them: for a ratio, the index of its choice; for a range, its value, or its click. */
   values: Record<string, number>
   /** For a car choosing whole gearboxes: which one, by its place in the list. */
   gearSet?: number
@@ -48,16 +48,33 @@ const OUTER_ROUNDS = 4
 /** Within this share of the quickest wing angle at the gearing's final, an angle is tried with the finals near it. */
 const NEAR_BEST = 0.005
 /** What a setup sets besides the gearing. */
-type Extras = Pick<Setup, "frontShare" | "wingAngles">
+type Extras = Pick<Setup, "frontShare" | "wingAngles" | "arb">
 
 export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Found {
   const tow = o.towCurve ? lut(o.towCurve, o.towGap ?? 15) : 0
   const weight = o.towCurve ? (o.towWeight ?? 0.5) : 0
   const assumptions: string[] = []
-  const laps = (setup: Setup) => {
+  // The rounds come back to setups they've timed: a third of a search's laps, timed once.
+  const timed = new Map<string, ReturnType<typeof run>>()
+  const run = (setup: Setup) => {
     const alone = simulate(car, setup, track, o)
     const towed = weight > 0 ? simulate(car, setup, track, { ...o, tow }) : undefined
     return { alone, towed, score: (1 - weight) * alone.time + weight * (towed?.time ?? 0) }
+  }
+  const laps = (setup: Setup) => {
+    const key = JSON.stringify([
+      setup.gears,
+      setup.final,
+      setup.frontShare,
+      setup.wingAngles,
+      setup.arb,
+    ])
+    let l = timed.get(key)
+    if (!l) {
+      l = run(setup)
+      timed.set(key, l)
+    }
+    return l
   }
   const own: Setup =
     car.gears.kind === "each"
@@ -75,13 +92,28 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
       assumptions.push(
         `the car's own ${range.setting} angle, ${wing.angle}, isn't one the setup offers; compared with as it is`,
       )
-  let extras: Extras = adjustable.length
-    ? {
-        wingAngles: Object.fromEntries(
-          adjustable.map(({ wing, range }) => [range.setting, wing.angle]),
-        ),
-      }
-    : {}
+  const { front: sf, rear: sr } = car.suspension
+  const bars = (
+    [
+      ["front", car.ranges.arbFront, sf.arb],
+      ["rear", car.ranges.arbRear, sr.arb],
+    ] as const
+  ).flatMap(([end, range, own]) => (range ? [{ end, range, own }] : []))
+  for (const { range, own } of bars)
+    if (!offers(range, own))
+      assumptions.push(
+        `the car's own ${range.setting}, ${own}, isn't one the setup offers; compared with as it is`,
+      )
+  let extras: Extras = {
+    ...(adjustable.length
+      ? {
+          wingAngles: Object.fromEntries(
+            adjustable.map(({ wing, range }) => [range.setting, wing.angle]),
+          ),
+        }
+      : {}),
+    ...(bars.length ? { arb: { front: sf.arb, rear: sr.arb } } : {}),
+  }
   let best:
     | {
         score: number
@@ -142,6 +174,8 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
       { ...setup, wingAngles: { ...setup.wingAngles, [range.setting]: wing.angle } },
       offers(range, wing.angle),
     )
+  for (const { end, range, own } of bars)
+    against(range.setting, { ...setup, arb: { ...setup.arb!, [end]: own } }, offers(range, own))
 
   const { alone, towed } = best!.run
   return {
@@ -327,18 +361,19 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
 
     const values: Record<string, number> = {}
     for (const i of searched) values[settings[i]!.setting!] = current[i]!
-    const { wingAngles: _, frontShare: __, ...plain } = setupOf(current)
+    const { wingAngles: _, frontShare: __, arb: ___, ...plain } = setupOf(current)
     return { setup: plain, values }
   }
 
   /**
-   * The wing angles, then the brake balance, that lap fastest with this
-   * gearing, from the extras the last round found. Each wing in turn, until
-   * a pass changes none: every combination of a car's wings runs to millions.
-   * Each angle with the final drive near the gearing's that suits it best:
-   * gearing chosen for more wing holds the car on the limiter, where less
-   * wing's lower drag gains nothing. The balance with the wings found, as it
-   * decides only how hard the car can brake.
+   * The wing angles, then the anti-roll bars, then the brake balance, that
+   * lap fastest with this gearing, from the extras the last round found.
+   * Each wing in turn, until a pass changes none: every combination of a
+   * car's wings runs to millions. Each angle with the final drive near the
+   * gearing's that suits it best: gearing chosen for more wing holds the car
+   * on the limiter, where less wing's lower drag gains nothing. The bars
+   * with the wings found, as they share the load the wings put on each axle.
+   * The balance last, as it decides only how hard the car can brake.
    */
   function others(
     gearing: Setup,
@@ -360,6 +395,7 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
             ...gearing,
             final,
             ...(last.frontShare === undefined ? {} : { frontShare: last.frontShare }),
+            ...(last.arb ? { arb: last.arb } : {}),
             wingAngles: angles,
           }).score
           scores.set(key, s)
@@ -393,9 +429,18 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
         if (!changed) break
       }
       extras.wingAngles = angles
-      Object.assign(values, angles)
+      for (const { range } of adjustable)
+        values[range.setting] = stored(range, angles[range.setting]!)
       assumptions.push(
         "wings for the grip, drag and load on each axle they give, not how they balance the car's handling, which the sim can't judge yet",
+      )
+    }
+    if (bars.length) {
+      const arb = barsFor(gearing, { ...last, ...extras })
+      extras.arb = arb
+      for (const { end, range } of bars) values[range.setting] = stored(range, arb[end])
+      assumptions.push(
+        "anti-roll bars for how they share the load on each axle in a steady turn, not for turn-in, stability or kerbs, which the sim can't judge",
       )
     }
     const bias = car.ranges.frontBias
@@ -412,6 +457,64 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
     }
     return { extras, values }
   }
+
+  /**
+   * Down the slope from the last round's bars, a step of either or both at
+   * a time, until no pair a step away is faster. A steady turn
+   * feels mostly how the bars share the roll stiffness, so the fastest pairs
+   * lie along a diagonal one bar at a time can't follow. Of every pair
+   * timed, the one nearest the car's own within a tie of the fastest.
+   */
+  function barsFor(gearing: Setup, with_: Extras): { front: number; rear: number } {
+    type Bars = { front: number; rear: number }
+    const timed = new Map<string, Candidate<Bars>>()
+    const time = (arb: Bars) => {
+      const key = `${arb.front} ${arb.rear}`
+      let c = timed.get(key)
+      if (!c) {
+        const score = laps({
+          ...gearing,
+          ...(with_.wingAngles ? { wingAngles: with_.wingAngles } : {}),
+          ...(with_.frontShare === undefined ? {} : { frontShare: with_.frontShare }),
+          arb,
+        }).score
+        const distance = bars.reduce((d, b) => d + Math.abs(arb[b.end] - b.own) / b.range.step, 0)
+        c = { at: arb, score, distance }
+        timed.set(key, c)
+      }
+      return c
+    }
+    // A step of an adjustable bar; one the setup can't change stays exactly as it is.
+    const step = (end: "front" | "rear", by: number) => {
+      const b = bars.find((x) => x.end === end)
+      return b ? Number((at.at[end] + by * b.range.step).toPrecision(12)) : at.at[end]
+    }
+    const within = (end: "front" | "rear", v: number) => {
+      const b = bars.find((x) => x.end === end)
+      return !b || offers(b.range, v)
+    }
+    // From the nearest pair the setup offers: a step from a value off them is off them too.
+    const start = { ...with_.arb! }
+    for (const { end, range } of bars) start[end] = nearest(stepsOf(range), start[end])
+    let at = time(start)
+    // Each move is to a strictly faster pair, of finitely many: it ends.
+    for (;;) {
+      const next: Bars[] = []
+      for (const df of [-1, 0, 1])
+        for (const dr of [-1, 0, 1]) {
+          const arb = {
+            front: step("front", df),
+            rear: step("rear", dr),
+          }
+          if (within("front", arb.front) && within("rear", arb.rear)) next.push(arb)
+        }
+      const fastest = next.map(time).reduce((a, b) => (b.score < a.score ? b : a), at)
+      if (fastest === at) break
+      at = fastest
+    }
+    const all = [...timed.values()]
+    return pick(all, Math.min(...all.map((c) => c.score))).at
+  }
 }
 
 /**
@@ -426,13 +529,23 @@ export function stepsOf(range: Range): number[] {
   )
 }
 
+function nearest(values: number[], value: number): number {
+  return values.reduce((best, v) => (Math.abs(v - value) < Math.abs(best - value) ? v : best))
+}
+
 /** The same setting, to the twelve figures stepsOf keeps. */
 function offers(range: Range, value: number): boolean {
   return stepsOf(range).some((a) => Math.abs(a - value) <= 1e-9 * Math.max(1, Math.abs(a)))
 }
 
+// Bars count as a change too: they move a corner's limit, and with it where
+// the gearing pulls. No test car's gearing moves with its bars, so no test
+// fails without them here.
 function same(a: Extras, b: Extras): boolean {
-  return JSON.stringify(a.wingAngles ?? {}) === JSON.stringify(b.wingAngles ?? {})
+  return (
+    JSON.stringify([a.wingAngles ?? {}, a.arb ?? {}]) ===
+    JSON.stringify([b.wingAngles ?? {}, b.arb ?? {}])
+  )
 }
 
 /** A gearbox's ratios fall from first to top. */

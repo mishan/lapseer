@@ -1,10 +1,10 @@
 /**
- * A car as the driver runs it: a saved setup's gearing, brake balance and
- * wings as the car's own, so the search compares with the setup they race,
+ * A car as the driver runs it: a saved setup's gearing, brake balance,
+ * wings and anti-roll bars as the car's own, so the search compares with the setup they race,
  * keeps to it where a choice gains nothing, and measures the gap from it.
  */
 
-import type { Car, Range, RatioSetting } from "./car.js"
+import { type Car, fromStored, type Range, type RatioSetting, type Suspension } from "./car.js"
 
 /** On one of the range's steps, as the search offers them; float noise allowed. */
 const offered = (r: Range, v: number) => {
@@ -50,8 +50,9 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
 
   const wings = car.wings.map((w) => {
     const range = w.setting
-    const angle = range && values[range.setting]
-    if (!range || angle === undefined) return w
+    const held = range && values[range.setting]
+    if (!range || held === undefined) return w
+    const angle = fromStored(range, held)
     if (!offered(range, angle)) {
       unread.push(range.setting)
       return w
@@ -59,8 +60,21 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
     return { ...w, angle }
   })
 
+  const bar = (s: Suspension, range: Range | undefined): Suspension => {
+    const held = range && values[range.setting]
+    if (!range || held === undefined) return s
+    const arb = fromStored(range, held)
+    if (offered(range, arb)) return { ...s, arb }
+    unread.push(range.setting)
+    return s
+  }
+  const suspension = {
+    front: bar(car.suspension.front, car.ranges.arbFront),
+    rear: bar(car.suspension.rear, car.ranges.arbRear),
+  }
+
   return {
-    car: { ...car, gears, final: choose(car.final, "FINAL_RATIO"), brakes, wings },
+    car: { ...car, gears, final: choose(car.final, "FINAL_RATIO"), brakes, wings, suspension },
     unread,
   }
 }

@@ -13,7 +13,7 @@ import { type PlanOptions, plan } from "./plan.js"
 
 const USAGE = `usage: lapseer --car <car folder> --track <track layout folder>
   [--calibration <file.json>] [--tow-gap <m>] [--tow-weight <0-1>] [--fuel <l>] [--ballast <kg>]
-  [--race-laps <n> | --race-minutes <min>] [--fuel-rate <percent>]`
+  [--race-laps <n> | --race-minutes <min>] [--fuel-rate <percent>] [--understeer <percent>]`
 
 export interface Io {
   out: (text: string) => void
@@ -36,6 +36,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "race-laps": { type: "string" },
         "race-minutes": { type: "string" },
         "fuel-rate": { type: "string" },
+        understeer: { type: "string" },
       },
       strict: true,
     }))
@@ -56,6 +57,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     "race-laps",
     "race-minutes",
     "fuel-rate",
+    "understeer",
   ]) {
     const raw = values[name]
     if (raw === undefined) continue
@@ -98,6 +100,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       ...(numbers["race-laps"] === undefined ? {} : { raceLaps: numbers["race-laps"] }),
       ...(numbers["race-minutes"] === undefined ? {} : { raceMinutes: numbers["race-minutes"] }),
       ...(numbers["fuel-rate"] === undefined ? {} : { fuelRate: numbers["fuel-rate"] }),
+      ...(numbers.understeer === undefined ? {} : { understeer: numbers.understeer / 100 }),
     }
     io.out(`${JSON.stringify(plan(car, track, basename(values.track), o), null, 2)}\n`)
     return 0

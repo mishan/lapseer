@@ -40,6 +40,17 @@ describe("why a plan chose what it did", () => {
     }
   })
 
+  it("times the car's own value on each curve as the plan's lap and that setting's worth", () => {
+    for (const c of curves) {
+      if (p.unoffered.includes(c.setting)) continue
+      const own = p.lapTime + p.worth[c.setting]!
+      expect(
+        c.points.some((pt) => pt.time !== undefined && Math.abs(pt.time - own) < 1e-9),
+        c.setting,
+      ).toBe(true)
+    }
+  })
+
   // Within a tie of the fastest, the search keeps the value nearest the car's own.
   it("finds nothing on any curve faster than what the plan chose by more than a tie", () => {
     for (const c of curves)
