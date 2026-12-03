@@ -472,7 +472,10 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
       return b ? offers(b.range, v) : v === with_.arb![end]
     }
     const stepOf = (end: "front" | "rear") => bars.find((x) => x.end === end)?.range.step ?? 0
-    let at = time(with_.arb!)
+    // From the nearest pair the setup offers: a step from a value off them is off them too.
+    const start = { ...with_.arb! }
+    for (const { end, range } of bars) start[end] = nearest(stepsOf(range), start[end])
+    let at = time(start)
     // Each move is to a strictly faster pair, of finitely many: it ends.
     for (;;) {
       const next: Bars[] = []
@@ -503,6 +506,10 @@ export function stepsOf(range: Range): number[] {
   return Array.from({ length: count + 1 }, (_, k) =>
     Math.min(range.max, Number((range.min + k * range.step).toPrecision(12))),
   )
+}
+
+function nearest(values: number[], value: number): number {
+  return values.reduce((best, v) => (Math.abs(v - value) < Math.abs(best - value) ? v : best))
 }
 
 /** The same setting, to the twelve figures stepsOf keeps. */

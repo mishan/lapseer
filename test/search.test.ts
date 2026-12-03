@@ -438,7 +438,7 @@ describe("choosing among laps as fast as each other", () => {
 })
 
 describe("searching a car's anti-roll bars", () => {
-  const bars = { min: 0, max: 40_000, step: 5000 }
+  const bars = { min: 5000, max: 40_000, step: 5000 }
   /** The box car alike at both ends, its tires losing grip with load, its own bars 20000 front and 10000 rear. */
   const even = (clicks = false) => {
     const c = box()
@@ -486,7 +486,21 @@ describe("searching a car's anti-roll bars", () => {
 
   it("holds a bar the setup sets by clicks as its click", () => {
     const found = optimize(even(true), bend)
-    expect(found.values.ARB_FRONT).toBe(found.setup.arb!.front / 5000)
-    expect(found.values.ARB_REAR).toBe(found.setup.arb!.rear / 5000)
+    expect(found.values.ARB_FRONT).toBe(found.setup.arb!.front / 5000 - 1)
+    expect(found.values.ARB_REAR).toBe(found.setup.arb!.rear / 5000 - 1)
+  })
+
+  it("searches from the nearest pair the setup offers when the car's own bar is off its steps", () => {
+    const c = even()
+    const off = {
+      ...c,
+      suspension: { ...c.suspension, front: { ...c.suspension.front, arb: 21_000 } },
+    }
+    const found = optimize(off, bend)
+    const steps = new Set([5000, 10_000, 15_000, 20_000, 25_000, 30_000, 35_000, 40_000])
+    expect(steps.has(found.values.ARB_FRONT!) && steps.has(found.values.ARB_REAR!)).toBe(true)
+    expect(found.setup.arb).toEqual({ front: found.values.ARB_FRONT, rear: found.values.ARB_REAR })
+    expect(found.lap.time).toBeCloseTo(optimize(even(), bend).lap.time, 9)
+    expect(found.unoffered).toContain("ARB_FRONT")
   })
 })
