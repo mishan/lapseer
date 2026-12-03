@@ -43,6 +43,14 @@ export function content() {
   put("cars/packed/data.acd", pack("packed", files))
   put("cars/packed/ui/ui_car.json", "{}")
   put("cars/skins-only/skins/red/livery.png", "png")
+  // Its own final drive, 3.5, isn't among its setup's choices.
+  for (const [name, body] of files)
+    put(
+      `cars/offgrid/data/${name}`,
+      name === "drivetrain.ini"
+        ? Buffer.from(body).toString("latin1").replace("FINAL=3.462", "FINAL=3.5")
+        : body,
+    )
   // Tires older than the version the engine simulates: a refusal with its reason.
   for (const [name, body] of files)
     put(

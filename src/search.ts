@@ -33,6 +33,11 @@ export interface Found {
   baseline: Lap
   /** Seconds each searched setting's choice gains over the car's own, the rest as found. */
   worth: Record<string, number>
+  /**
+   * Settings whose own value, the one their worth is against, the setup doesn't
+   * offer: no choice gets it back, so a worth there can be below none.
+   */
+  unoffered: string[]
   assumptions: string[]
 }
 
@@ -108,23 +113,35 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
   // What each choice gains over the car's own, the rest as found.
   const worth: Record<string, number> = {}
   // As the car's own is, whether or not its gears fall: it's what the car runs.
-  const against = (key: string, own: Setup) => {
+  const unoffered: string[] = []
+  const against = (key: string, own: Setup, offered: boolean) => {
     worth[key] = laps(own).score - found
+    if (!offered) unoffered.push(key)
   }
   if (car.gears.kind === "each")
     for (const [i, g] of car.gears.gears.entries())
       if (g.setting && g.setting in values)
-        against(g.setting, { ...setup, gears: setup.gears.map((r, j) => (j === i ? g.own : r)) })
-  if (car.gears.kind === "sets") against("gearSet", { ...setup, gears: car.gears.own })
+        against(
+          g.setting,
+          { ...setup, gears: setup.gears.map((r, j) => (j === i ? g.own : r)) },
+          !g.snapped,
+        )
+  if (car.gears.kind === "sets")
+    against("gearSet", { ...setup, gears: car.gears.own }, !car.gears.snapped)
   if (car.final.setting && car.final.setting in values)
-    against(car.final.setting, { ...setup, final: car.final.own })
+    against(car.final.setting, { ...setup, final: car.final.own }, !car.final.snapped)
   if (car.ranges.frontBias)
-    against(car.ranges.frontBias.setting, { ...setup, frontShare: car.brakes.frontShare })
+    against(
+      car.ranges.frontBias.setting,
+      { ...setup, frontShare: car.brakes.frontShare },
+      offers(car.ranges.frontBias, car.brakes.frontShare * 100),
+    )
   for (const { wing, range } of adjustable)
-    against(range.setting, {
-      ...setup,
-      wingAngles: { ...setup.wingAngles, [range.setting]: wing.angle },
-    })
+    against(
+      range.setting,
+      { ...setup, wingAngles: { ...setup.wingAngles, [range.setting]: wing.angle } },
+      offers(range, wing.angle),
+    )
 
   const { alone, towed } = best!.run
   return {
@@ -135,6 +152,7 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
     towLap: towed,
     baseline,
     worth,
+    unoffered,
     assumptions: [...new Set(assumptions)],
   }
 

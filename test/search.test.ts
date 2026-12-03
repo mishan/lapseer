@@ -128,7 +128,9 @@ describe("searching a car's gearing", () => {
     expect(found.assumptions).toContain(
       "the choices nearest the car's own gearing don't fall gear to gear; started from ones that do",
     )
-    // Against the car's own third as it is, though it doesn't fall below second.
+    // Against the car's own third as it is, though it doesn't fall below second,
+    // and said to be one the setup doesn't offer.
+    expect(found.unoffered).toEqual(["GEAR_3"])
     expect(found.worth.GEAR_3).toBeCloseTo(
       simulate(
         c,
@@ -383,9 +385,11 @@ describe("searching a car's wings", () => {
   it("says the car's own angle when the setup doesn't offer it", () => {
     const c = winged()
     c.wings[1] = { ...c.wings[1]!, angle: 32 }
-    expect(optimize(c, oval).assumptions).toContain(
+    const found = optimize(c, oval)
+    expect(found.assumptions).toContain(
       "the car's own WING_1 angle, 32, isn't one the setup offers; compared with as it is",
     )
+    expect(found.unoffered).toEqual(["WING_1"])
   })
 
   it("says what each choice gains over the car's own, the rest as found", () => {
@@ -406,6 +410,8 @@ describe("searching a car's wings", () => {
       WING_1: { ...found.setup, wingAngles: { WING_1: 5 } },
     }
     expect(Object.keys(found.worth).sort()).toEqual(Object.keys(own).sort())
+    // Every own value here is one the setup offers.
+    expect(found.unoffered).toEqual([])
     for (const [key, setup] of Object.entries(own))
       expect(found.worth[key]).toBeCloseTo(simulate(c, setup, hairpinThen).time - found.lap.time, 9)
   })

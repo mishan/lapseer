@@ -411,11 +411,21 @@ function results(
             {},
             h("td", {}, r.setting),
             h("td", {}, r.value),
-            h("td", { class: "num" }, r.worth === undefined ? "" : `${r.worth.toFixed(3)} s`),
+            h(
+              "td",
+              { class: "num" },
+              r.worth === undefined ? "" : `${r.worth.toFixed(3)} s${r.unoffered ? " *" : ""}`,
+            ),
           ),
         ),
       ),
     ),
+    rows(plan).some((r) => r.unoffered) &&
+      h(
+        "p",
+        { class: "hint" },
+        "* Against the car's own value, which its setup doesn't offer: no choice gets it back, so this choice can be worth less than none on its own.",
+      ),
     plan.fuel &&
       h(
         "p",

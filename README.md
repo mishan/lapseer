@@ -14,7 +14,8 @@ a ratio, the index into its ratio file; for the brake balance and fuel, the
 value. With them come the lap times, the race's fuel, what it assumed, and for
 each searched setting but fuel the seconds its choice gains over the car's own
 value (`worth`): that one setting put back, every other as found, not the
-car's whole own setup:
+car's whole own setup. `unoffered` names the settings whose own value isn't
+one their setup offers, so their worth is against a value no choice gets back:
 
 ```json
 {
@@ -26,6 +27,7 @@ car's whole own setup:
   "towLapTime": 51.6,
   "baselineLapTime": 59.17,
   "worth": { "GEAR_6": 4.16, "FINAL_GEAR_RATIO": 1.23, "FRONT_BIAS": 0 },
+  "unoffered": [],
   "fuel": { "perLap": 1.35, "laps": 24, "liters": 37.0 },
   "assumptions": [
     "grip as the car's files state it",

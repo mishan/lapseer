@@ -41,6 +41,8 @@ export interface Plan {
   towLapTime?: number
   baselineLapTime: number
   worth: Record<string, number>
+  /** Settings whose worth is against a value of the car's its setup doesn't offer. */
+  unoffered: string[]
   fuel?: { perLap: number; laps: number; liters: number }
   assumptions: string[]
 }
@@ -90,6 +92,7 @@ export function plan(car: Car, track: LapTrack, trackName: string, o: PlanOption
     ...(found.towLap ? { towLapTime: found.towLap.time } : {}),
     baselineLapTime: found.baseline.time,
     worth: found.worth,
+    unoffered: found.unoffered,
     ...(race?.fuel ? { fuel: race.fuel } : {}),
     assumptions,
   }
