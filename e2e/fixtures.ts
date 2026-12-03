@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { carFromFiles } from "../src/car.js"
+import { explain } from "../src/explain.js"
 import { fileValues, mergeSetup, type PlanOptions, plan } from "../src/plan.js"
 import { trackFromLine } from "../src/track.js"
 import { pack } from "../test/support/acd.js"
@@ -81,9 +82,12 @@ export function content() {
 
 /** What the engine answers in Node for the touring car on the ring, and the setup it saves. */
 export function expected(car: string, track: string, options: PlanOptions = {}, on = line) {
-  const p = plan(carFromFiles(car, files), trackFromLine(on), track, options)
+  const c = carFromFiles(car, files)
+  const t = trackFromLine(on)
+  const p = plan(c, t, track, options)
   return {
     plan: p,
+    explained: explain(c, t, p, options),
     saved: mergeSetup(BASE.replace("MODEL=touring", `MODEL=${car}`), fileValues(p)),
   }
 }

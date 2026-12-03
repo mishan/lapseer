@@ -70,20 +70,26 @@ describe("the page's state", () => {
                   ? { kind: "start" }
                   : roll < 0.6
                     ? { kind: "cancel" }
-                    : (() => {
-                        // A reply to any job ever started, late or not.
-                        const job = pick([...started.keys(), s.job, s.job + 1])
-                        const inputs = started.get(job) ?? { car: "x", track: "y", options: {} }
-                        return {
-                          kind: "reply" as const,
-                          job,
-                          inputs,
-                          result:
-                            r() < 0.7
-                              ? { ok: true as const, plan: plan(r()) }
-                              : { ok: false as const, refused: r() < 0.5, message: "no" },
+                    : roll < 0.7
+                      ? {
+                          kind: "explained",
+                          job: pick([...started.keys(), s.job, s.job + 1]),
+                          explained: { curves: [], gap: [{ s: 0, seconds: r() }] },
                         }
-                      })()
+                      : (() => {
+                          // A reply to any job ever started, late or not.
+                          const job = pick([...started.keys(), s.job, s.job + 1])
+                          const inputs = started.get(job) ?? { car: "x", track: "y", options: {} }
+                          return {
+                            kind: "reply" as const,
+                            job,
+                            inputs,
+                            result:
+                              r() < 0.7
+                                ? { ok: true as const, plan: plan(r()) }
+                                : { ok: false as const, refused: r() < 0.5, message: "no" },
+                          }
+                        })()
         const before = s
         const out = update(s, event)
         s = out.state
@@ -103,9 +109,18 @@ describe("the page's state", () => {
           ((s.run.kind !== "running" && event.kind !== "reply") || replaced)
         )
           expect(out.effects[0]).toEqual({ kind: "stop" })
+        // An explanation joins only the result of the job it came from.
+        if (s.run.kind !== "found") expect(s.run).not.toHaveProperty("explained")
+        if (
+          s.run.kind === "found" &&
+          s.run.explained &&
+          s.run.explained !== (before.run.kind === "found" ? before.run.explained : undefined)
+        )
+          expect(event).toMatchObject({ kind: "explained", job: s.run.job })
         if (s.run.kind === "found" || s.run.kind === "failed") {
           // Only its own job's reply ends a run: a late one changes nothing.
-          if (s.run !== before.run) expect(event).toMatchObject({ kind: "reply", job: s.run.job })
+          if (s.run !== before.run && event.kind !== "explained")
+            expect(event).toMatchObject({ kind: "reply", job: s.run.job })
           expect(s.run.job).toBe(s.job)
           expect(s.run.inputs).toEqual(current(s))
           expect(s.run.inputs).toEqual(started.get(s.run.job))

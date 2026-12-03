@@ -9,6 +9,11 @@
   --accent-ink: #ffffff;
   --good: #1e6b3a;
   --bad: #a1261c;
+  /* Charts: the validated palette's first two slots, data and the one chosen. */
+  --series: #2a78d6;
+  --series-wash: rgb(42 120 214 / 10%);
+  --chosen: #eb6834;
+  --grid: #e7e7e2;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   line-height: 1.45;
 }
@@ -23,6 +28,10 @@
     --accent-ink: #160604;
     --good: #6fcf8e;
     --bad: #f08a80;
+    --series: #3987e5;
+    --series-wash: rgb(57 135 229 / 10%);
+    --chosen: #d95926;
+    --grid: #33332e;
   }
 }
 * {
@@ -157,4 +166,126 @@ code {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 0.9em;
   overflow-wrap: anywhere;
+}
+
+.why .curves {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+.chart {
+  margin: 1rem 0 0;
+  position: relative;
+}
+.chart figcaption {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+.chart svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+.chart svg:focus-visible {
+  outline: 2px solid var(--series);
+  outline-offset: 2px;
+}
+.chart .grid {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.chart .zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.chart .tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chart .end-label {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.chart .band {
+  fill: var(--series-wash);
+}
+.chart .wash {
+  fill: var(--series-wash);
+}
+.chart .series {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart .dot {
+  fill: var(--series);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+.chart .chosen {
+  fill: var(--chosen);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+.chart .cross {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.chart .hit {
+  fill: transparent;
+}
+.chart-tip {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 10px));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85rem;
+  pointer-events: none;
+  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+}
+.chart-tip[hidden] {
+  display: none;
+}
+.chart-tip span {
+  color: var(--muted);
+}
+.stakes {
+  display: grid;
+  gap: 0.35rem;
+}
+.stake {
+  display: grid;
+  grid-template-columns: 8rem 1fr 4.5rem;
+  gap: 0.5rem;
+  align-items: center;
+}
+.stake-track {
+  height: 16px;
+}
+.stake-bar {
+  display: block;
+  height: 16px;
+  min-width: 2px;
+  background: var(--series);
+  border-radius: 0 4px 4px 0;
+}
+.stake-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.chart-tables table {
+  margin-top: 0.75rem;
+}
+.chart-tables caption {
+  text-align: left;
+  font-weight: 600;
 }

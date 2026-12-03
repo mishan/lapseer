@@ -8,13 +8,15 @@
 
 import { parseIni } from "ac-cardata/core"
 import { fileValues, mergeSetup } from "../../src/plan.js"
-import type { CarData, Job, Reply } from "./engine.js"
+import type { CarData, Explaining, Job, Reply } from "./engine.js"
 // Inlined, so the worker runs from a blob: URL and inherits the page's CSP:
 // a worker loaded from its own file takes the CSP of that file's response,
 // and GitHub Pages sends none.
 import EngineWorker from "./engine.worker.ts?worker&inline"
 import { type CarPick, type Picked, pickCar, pickTrack, type TrackPick } from "./pick.js"
 import { type Unit, withLength } from "./race.js"
+import { TIE } from "../../src/pick.js"
+import { whyCharts } from "./charts-dom.js"
 import { lap, rows } from "./show.js"
 import { type Effect, type Event as Act, initial, type State, update } from "./state.js"
 import {
@@ -143,10 +145,12 @@ function run(effect: Extract<Effect, { kind: "start" }>, data: CarData, line: Ui
     dispatch(failed(effect, `The search couldn't start: ${(e as Error).message}.`))
     return
   }
-  worker.onmessage = (e: MessageEvent<Reply>) => dispatch(e.data)
+  worker.onmessage = (e: MessageEvent<Reply | Explaining>) => dispatch(e.data)
   worker.onerror = (e) => {
     e.preventDefault()
     dispatch(failed(effect, `The search stopped: ${e.message || "its worker failed to start"}.`))
+    // After the plan, a crash ends only the explaining.
+    dispatch({ kind: "explained", job: effect.job, explained: null })
   }
   const job: Job = { job: effect.job, inputs: effect.inputs, car: data, line }
   worker.postMessage(job)
@@ -380,6 +384,12 @@ function runSection() {
     !ready && h("p", { class: "hint" }, "Choose a car and a track first."),
     run.kind === "failed" && h("p", { class: "error" }, failure(run)),
     run.kind === "found" && results(run.plan, run.inputs.car, run.inputs.track),
+    run.kind === "found" &&
+      (run.explained
+        ? whyCharts(run.explained.curves, run.explained.gap, TIE)
+        : run.explained === null
+          ? h("p", { class: "hint" }, "LapSeer couldn't work out why these. The setup stands.")
+          : h("p", { class: "hint", role: "status" }, "Working out why these…")),
   )
 }
 

@@ -419,7 +419,7 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
  * step at a time drifts, and to twelve figures, which keeps any the files
  * give and drops the drift.
  */
-function stepsOf(range: Range): number[] {
+export function stepsOf(range: Range): number[] {
   const count = Math.floor((range.max - range.min) / range.step + 1e-9)
   return Array.from({ length: count + 1 }, (_, k) =>
     Math.min(range.max, Number((range.min + k * range.step).toPrecision(12))),

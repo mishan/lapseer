@@ -1,6 +1,7 @@
 import { readFileSync, rmSync } from "node:fs"
 import { expect, type Page, test } from "@playwright/test"
 
+import { stakes } from "../web/src/charts.js"
 import { lap } from "../web/src/show.js"
 import { content, expected, shortLine } from "./fixtures.js"
 
@@ -24,6 +25,7 @@ interface Probe {
   workerFail: boolean
   /** Hold the worker's replies back, so a search stays running. */
   hold: boolean
+  crashAfterPlan: boolean
 }
 
 /**
@@ -47,6 +49,7 @@ test.beforeEach(async ({ page }) => {
       textDelay: 0,
       workerFail: false,
       hold: false,
+      crashAfterPlan: false,
     }
     Object.assign(window, { probe })
     const Native = window.Worker
@@ -59,7 +62,14 @@ test.beforeEach(async ({ page }) => {
         const own = Object.getOwnPropertyDescriptor(Native.prototype, "onmessage")!
         Object.defineProperty(this, "onmessage", {
           set(handler: (e: MessageEvent) => void) {
-            own.set!.call(this, (e: MessageEvent) => probe.hold || handler(e))
+            own.set!.call(this, (e: MessageEvent) => {
+              if (probe.hold) return
+              if (probe.crashAfterPlan && e.data?.kind === "explained") {
+                this.dispatchEvent(new ErrorEvent("error", { message: "out of memory" }))
+                return
+              }
+              handler(e)
+            })
           },
         })
       }
@@ -401,4 +411,53 @@ test("marks a worth taken against a value of the car's its setup doesn't offer",
   await find(page).click()
   await expect(page.locator(".lap")).toBeVisible()
   await expect(shown(page, "Against the car's own value")).toHaveCount(0)
+})
+
+test("shows why: each setting's stake and curve, and the gap round the lap, as the engine works them out", async ({
+  page,
+}) => {
+  const want = expected("touring", "ring", { raceLaps: 5 })
+  await search(page)
+  await expect(page.locator(".why")).toBeVisible()
+  const ranked = stakes(want.explained.curves)
+  await expect(page.locator(".stake-name")).toHaveText(ranked.map((s) => s.name))
+  await expect(page.locator(".stake-value")).toHaveText(
+    ranked.map((s) => `${s.spread.toFixed(3)} s`),
+  )
+  await expect(page.locator(".curves figure figcaption")).toHaveCount(want.explained.curves.length)
+  // Ahead of the car's own by what the lap times say, at the line.
+  const gained = want.plan.baselineLapTime - want.plan.lapTime
+  await expect(page.locator(".chart.wide .end-label")).toHaveText(
+    `${gained >= 0 ? "+" : "−"}${Math.abs(gained).toFixed(3)} s`,
+  )
+  // Every value in the tables, without hovering.
+  await page.getByText("The charts as tables").click()
+  await expect(page.locator(".chart-tables td", { hasText: "chosen" })).toHaveCount(
+    want.explained.curves.length,
+  )
+  // The keyboard reaches what hovering shows.
+  const tip = page.locator(".chart.wide .chart-tip")
+  await page.locator(".chart.wide svg").focus()
+  await expect(tip).toContainText("0.00 km")
+  // Just above the point it reads, at the start line on the zero line, not up in the caption.
+  const zero = (await page.locator(".chart.wide .zero").boundingBox())!
+  const over = (await tip.boundingBox())!
+  expect(Math.abs(over.y + over.height + 10 - zero.y)).toBeLessThan(2)
+  await page.keyboard.press("ArrowRight")
+  await expect(tip).not.toContainText("0.00 km")
+  await expect(tip).toContainText("km")
+  const cross = page.locator(".chart.wide .cross")
+  await expect(cross).toHaveAttribute("visibility", "visible")
+  await page.keyboard.press("Escape")
+  await expect(tip).toBeHidden()
+  await expect(cross).toHaveAttribute("visibility", "hidden")
+})
+
+test("keeps the setup and says so when working out why fails", async ({ page }) => {
+  await setProbe(page, { crashAfterPlan: true })
+  await search(page)
+  await expect(page.locator(".lap")).toBeVisible()
+  await expect(shown(page, "LapSeer couldn't work out why these. The setup stands.")).toBeVisible()
+  await expect(shown(page, "Working out why these…")).toHaveCount(0)
+  await expect(page.locator(".why")).toHaveCount(0)
 })
