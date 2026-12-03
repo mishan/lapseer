@@ -57,6 +57,10 @@ describe("who serves the page", () => {
     expect(await detect(get, loopback)).toEqual(found)
   })
 
+  it("reads a hello that's JSON but no object as no interface", async () => {
+    expect(await detect(serve({ "v1/hello": ok(null) }), true)).toEqual({ kind: "picked" })
+  })
+
   it("gives up on a hello that hangs, as telemetrist not answering", async () => {
     const hangs: Get = (_, init) =>
       new Promise((_, reject) =>
@@ -147,6 +151,25 @@ describe("telemetrist's interface", () => {
     // JSON, which telemetrist's guard requires of a POST.
     expect(new Headers(sent?.headers).get("Content-Type")).toBe("application/json")
     expect(JSON.parse(String(sent?.body))).toEqual(request)
+  })
+
+  it.each([
+    ["a report of null", () => new Response("null", { status: 201 })],
+    [
+      "a report that can't be read",
+      () =>
+        new Response(
+          new ReadableStream({
+            start: (c) => c.error(new Error("connection reset")),
+          }),
+          { status: 201 },
+        ),
+    ],
+  ])("can't tell what was written from a save answered 201 with %s", async (_, answer) => {
+    const c = client(serve({ "v1/setup": answer }))
+    expect(await c.save({ car: "a", track: "b", name: "c", values: {} })).toEqual({
+      kind: "unknown",
+    })
   })
 
   it("gives up on a request that hangs, with no answer to wait for", async () => {

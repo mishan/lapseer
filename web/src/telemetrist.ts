@@ -50,6 +50,8 @@ export async function detect(get: Get, loopback: boolean, wait = 3000): Promise<
   } catch {
     return { kind: "picked" }
   }
+  // JSON, but not an object: nothing here can be read from it.
+  if (typeof hello !== "object" || hello === null) return { kind: "picked" }
   const minor = hello.api?.[String(API.version)]
   if (typeof minor !== "number" || minor < API.minor)
     return Object.keys(hello.api ?? {}).some((v) => Number(v) > API.version)
@@ -164,7 +166,14 @@ export function client(get: Get, wait = WAIT) {
         return { kind: "unknown" }
       }
       if (response.status === 201)
-        return { kind: "saved", report: (await response.json()) as SaveReport }
+        try {
+          const report: unknown = await response.json()
+          // Written, but its report unread: say so rather than guess.
+          if (typeof report !== "object" || report === null) return { kind: "unknown" }
+          return { kind: "saved", report: report as SaveReport }
+        } catch {
+          return { kind: "unknown" }
+        }
       if (response.status === 409) return { kind: "taken" }
       return { kind: "refused", message: await why(response) }
     },

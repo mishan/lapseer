@@ -24,8 +24,11 @@ interface Fake {
   setupsFail?: number
   carsFail?: number
   cars?: { folder: string; name: string; hasData: boolean }[]
-  /** Milliseconds before a save is answered. */
+  /** Milliseconds before a save is answered, and a setups list. */
   saveDelay?: number
+  setupsDelay?: number
+  /** Setups lists answered so far. */
+  listed: number
 }
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64")
@@ -50,6 +53,7 @@ async function telemetrist(page: Page, change: Partial<Fake> = {}) {
     posts: [],
     asked: [],
     saved: {},
+    listed: 0,
     ...change,
   }
   const json = (route: Route, body: unknown, status = 200) =>
@@ -95,6 +99,9 @@ async function telemetrist(page: Page, change: Partial<Fake> = {}) {
     if (what === "line") return json(route, { line: b64(LINES[rest.join("/")]!) })
     if (what === "ranges")
       return fake.ranges ? json(route, { ranges: [] }) : json(route, { error: "none" }, 404)
+    if (what === "setups" && fake.setupsDelay)
+      await new Promise((r) => setTimeout(r, fake.setupsDelay))
+    if (what === "setups") fake.listed++
     if (what === "setups")
       return fake.setupsFail
         ? json(route, { error: "the setups folder can't be read" }, fake.setupsFail)
@@ -127,8 +134,8 @@ async function telemetrist(page: Page, change: Partial<Fake> = {}) {
 const shown = (page: Page, text: string) => page.locator("#app").getByText(text)
 const find = (page: Page) => page.getByRole("button", { name: /Find the setup|Search again/ })
 async function choose(page: Page, car: string, track: string) {
-  await page.getByLabel("Car").selectOption(car)
-  await page.getByLabel("Track").selectOption(track)
+  await page.getByLabel("Car", { exact: true }).selectOption(car)
+  await page.getByLabel("Track", { exact: true }).selectOption(track)
 }
 
 test("lists what telemetrist has, finds what the engine finds, and saves through telemetrist", async ({
@@ -136,12 +143,12 @@ test("lists what telemetrist has, finds what the engine finds, and saves through
 }) => {
   const fake = await telemetrist(page)
   await page.goto("./")
-  await expect(page.getByLabel("Car").locator("option")).toHaveText([
+  await expect(page.getByLabel("Car", { exact: true }).locator("option")).toHaveText([
     "Choose a car",
     "Packed Car",
     "Touring Car",
   ])
-  await expect(page.getByLabel("Track").locator("option")).toHaveText([
+  await expect(page.getByLabel("Track", { exact: true }).locator("option")).toHaveText([
     "Choose a track",
     "The Ring",
     "Tri: Oval",
@@ -185,8 +192,8 @@ test("starts from the car and track a link names, and says when one isn't instal
 }) => {
   await telemetrist(page)
   await page.goto("./?car=touring&track=tri&layout=oval")
-  await expect(page.getByLabel("Car")).toHaveValue("touring")
-  await expect(page.getByLabel("Track")).toHaveValue("tri/oval")
+  await expect(page.getByLabel("Car", { exact: true })).toHaveValue("touring")
+  await expect(page.getByLabel("Track", { exact: true })).toHaveValue("tri/oval")
   await expect(find(page)).toBeEnabled()
   await page.goto("./?car=gone&track=tri&layout=dirt")
   await expect(page.getByRole("alert").first()).toContainText(
@@ -290,7 +297,7 @@ test.describe("says why telemetrist can't be used yet", () => {
       await telemetrist(page, { hello })
       await page.goto("./")
       await expect(page.getByRole("status")).toContainText(says)
-      await expect(page.getByLabel("Car")).toHaveCount(0)
+      await expect(page.getByLabel("Car", { exact: true })).toHaveCount(0)
     })
 
   test("and starts once it can, on Try again", async ({ page }) => {
@@ -299,7 +306,7 @@ test.describe("says why telemetrist can't be used yet", () => {
     await expect(page.getByRole("status")).toContainText("telemetrist isn't answering")
     fake.hello = { api: { "1": 0 }, features: [], acFound: true }
     await page.getByRole("button", { name: "Try again" }).click()
-    await expect(page.getByLabel("Car")).toBeVisible()
+    await expect(page.getByLabel("Car", { exact: true })).toBeVisible()
   })
 })
 
@@ -394,4 +401,75 @@ test("starts the next save from the base the driver chose, not from the setup it
   await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
   await expect(shown(page, "Saved second")).toBeVisible()
   expect(fake.posts.map((p) => p.base)).toEqual(["quali", "quali"])
+})
+
+test("won't let the placeholder be chosen once a car and track are", async ({ page }) => {
+  await telemetrist(page)
+  await page.goto("./")
+  await choose(page, "touring", "ring")
+  await expect(
+    page.getByLabel("Car", { exact: true }).locator("option", { hasText: "Choose a car" }),
+  ).toBeDisabled()
+  await expect(
+    page.getByLabel("Track", { exact: true }).locator("option", { hasText: "Choose a track" }),
+  ).toBeDisabled()
+})
+
+test("drops a downloaded base picked for another car when the car changes", async ({ page }) => {
+  await telemetrist(page, { ranges: false })
+  await page.goto("./")
+  await choose(page, "touring", "ring")
+  await find(page).click()
+  // No [CAR] MODEL to tell it's another car's.
+  await page.getByLabel("One of your setups for this car").setInputFiles({
+    name: "headless.ini",
+    mimeType: "text/plain",
+    buffer: Buffer.from("[CAR]\r\n[FRONT_BIAS]\r\nVALUE=60\r\n"),
+  })
+  await expect(shown(page, "headless.ini")).toBeVisible()
+  await page.getByLabel("Car", { exact: true }).selectOption("packed")
+  await find(page).click()
+  await expect(page.locator(".lap")).toBeVisible()
+  await expect(shown(page, "headless.ini")).toHaveCount(0)
+  await page.getByRole("button", { name: "Download setup" }).click()
+  await expect(shown(page, "Choose one of your setups to start from first.")).toBeVisible()
+})
+
+test("keeps a base chosen while the setups are being looked up again", async ({ page }) => {
+  const fake = await telemetrist(page)
+  await page.goto("./")
+  await choose(page, "touring", "ring")
+  await find(page).click()
+  await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+  await expect(shown(page, "Saved lapseer")).toBeVisible()
+  fake.setupsDelay = 1500
+  const before = fake.listed
+  await page.locator('[data-id="name"]').fill("again")
+  // A save starts the refresh; choose another base while it's out.
+  const lookups = () => fake.asked.filter((a) => a.startsWith("GET setups/")).length
+  const asked = lookups()
+  await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+  // Only once the refresh is out, so it began before this choice.
+  await expect.poll(lookups).toBeGreaterThan(asked)
+  await page.locator('[data-id="base"]').selectOption("race")
+  await expect.poll(() => fake.listed).toBeGreaterThan(before)
+  await expect(page.locator('[data-id="base"]')).toHaveValue("race")
+})
+
+test("keeps saving one at a time when a lookup lands during a save", async ({ page }) => {
+  const fake = await telemetrist(page)
+  await page.goto("./")
+  await choose(page, "touring", "ring")
+  await find(page).click()
+  // The first save's refresh comes back while the second save is still out.
+  fake.setupsDelay = 1000
+  const listed = fake.listed
+  await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+  await expect(shown(page, "Saved lapseer")).toBeVisible()
+  fake.saveDelay = 3000
+  await page.locator('[data-id="name"]').fill("b")
+  await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+  await expect.poll(() => fake.listed).toBeGreaterThan(listed)
+  await expect(page.locator('[data-id="save"]')).toBeDisabled()
+  expect(fake.posts).toHaveLength(2)
 })

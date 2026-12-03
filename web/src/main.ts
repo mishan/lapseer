@@ -47,9 +47,13 @@ let saving:
       ranges: boolean
       base?: string
       error?: string
-      busy?: boolean
     }
   | undefined
+/**
+ * A save to telemetrist in flight. Not on `saving`, which a lookup replaces:
+ * a flag there would be lost with it, and let a second save start.
+ */
+let busy = false
 /** Why telemetrist couldn't be used, in its own words, when it said. */
 let startError = ""
 const telemetrist = () => source.kind === "telemetrist" && tel !== undefined
@@ -548,7 +552,8 @@ function telemetristCar() {
       },
       h(
         "option",
-        { value: "", ...(state.car === undefined ? { selected: true } : {}) },
+        // Once a car is chosen, not choosable: it would show none while the run keeps the last.
+        { value: "", ...(state.car === undefined ? { selected: true } : { disabled: true }) },
         "Choose a car",
       ),
       ...cars.map((c) =>
@@ -600,7 +605,7 @@ function telemetristTrack() {
       },
       h(
         "option",
-        { value: "", ...(state.track === undefined ? { selected: true } : {}) },
+        { value: "", ...(state.track === undefined ? { selected: true } : { disabled: true }) },
         "Choose a track",
       ),
       ...listed.map((t) =>
@@ -627,6 +632,8 @@ const byName = (a: { name: string; folder: string }, b: { name: string; folder: 
 function choose(what: "car" | "track", value: string) {
   if (!value) return
   notes[what] = ""
+  // A setup file picked for another car is no base for this one.
+  if (what === "car" && value !== state.car) delete save.base
   saving = undefined
   dispatch({ kind: what, name: value })
   void lookUpSaving()
@@ -642,11 +649,13 @@ async function lookUpSaving() {
   const car = state.car
   const [folder] = split(state.track)
   const key = `${car}|${folder}`
-  const chosen = saving?.key === key ? saving.base : undefined
   const current = () => state.car === car && split(state.track ?? "")[0] === folder
   try {
     const [setups, ranges] = await Promise.all([tel.setups(car, folder), tel.hasRanges(car)])
     if (!current()) return
+    // Read as it stands now, not as it stood when this lookup began: the driver
+    // may have chosen another base meanwhile.
+    const chosen = saving?.key === key ? saving.base : undefined
     saving = { key, setups, ranges, ...(chosen && setups.includes(chosen) ? { base: chosen } : {}) }
   } catch (e) {
     if (!current()) return
@@ -708,8 +717,8 @@ function telemetristSave(
     // One save at a time: a second would only meet the first's file as a name
     // taken. The button is disabled too, but a click already on its way, or one
     // on the button this render replaces, still arrives here.
-    if (info.busy) return
-    info.busy = true
+    if (busy) return
+    busy = true
     render()
     // A result changed while saving is no longer the one saved.
     const from = state.run
@@ -721,7 +730,7 @@ function telemetristSave(
       base,
       values: fileValues(plan),
     })
-    info.busy = false
+    busy = false
     if (state.run !== from) return render()
     notes.save =
       saved.kind === "saved"
@@ -791,7 +800,7 @@ function telemetristSave(
           type: "button",
           class: "primary",
           "data-id": "save",
-          ...(info.busy ? { disabled: true } : {}),
+          ...(busy ? { disabled: true } : {}),
           onclick: () => void write(),
         },
         "Save to Assetto Corsa",
@@ -840,17 +849,18 @@ async function start() {
   render()
   const get = (url: string, init?: RequestInit) => fetch(url, init)
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
-  const found = await detect(get, loopback)
-  if (found.kind === "telemetrist") {
-    tel = client(get)
-    try {
+  let found: Found
+  try {
+    found = await detect(get, loopback)
+    if (found.kind === "telemetrist") {
+      tel = client(get)
       catalog = { cars: await tel.cars(), tracks: await tel.tracks() }
-    } catch (e) {
-      startError = (e as Error).message
-      source = { kind: "notAnswering" }
-      render()
-      return
     }
+  } catch (e) {
+    startError = (e as Error).message
+    source = { kind: "notAnswering" }
+    render()
+    return
   }
   source = found
   if (found.kind === "telemetrist") prefill()
