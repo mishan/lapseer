@@ -36,7 +36,9 @@ async function run(...argv: string[]) {
   return { code, out, err }
 }
 
-describe("the command line", () => {
+// Each runs whole searches through the command line: a few seconds here, and
+// two or three times that on CI's runners.
+describe("the command line", { timeout: 20_000 }, () => {
   it("prints the gearing that laps fastest, named by setup.ini section", async () => {
     const { code, out } = await run("--car", carDir, "--track", layout)
     expect(code).toBe(0)
@@ -85,7 +87,7 @@ describe("the command line", () => {
       r.ratios.arb.front / (r.ratios.arb.front + r.ratios.arb.rear)
     expect(share(kept)).toBeGreaterThan(share(plain))
     expect(kept.assumptions).toContain(
-      "the rear's cornering grip kept 30% above the front's, as you asked",
+      "the rear kept 30% more cornering grip than it uses, so the front reaches its limit first, as you asked",
     )
     expect(plain.assumptions.join()).not.toContain("kept")
   })

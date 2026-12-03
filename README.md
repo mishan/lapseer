@@ -45,10 +45,10 @@ A gear the lap never uses isn't searched or named. `--calibration` takes the
 JSON `calibrate` returns; with a tow in it, the search also weighs a lap
 `--tow-gap` meters behind another car (15 by default), by `--tow-weight` (a
 half). `--race-laps` or `--race-minutes` sets the race to fuel for, at the
-server's `--fuel-rate` (100 percent by default). `--understeer` keeps the
-rear's cornering grip that many percent above the front's at every corner's
-limit, a margin against oversteer the sim can't feel, and the bars and the rest
-are chosen with it. It exits 2 on a usage mistake
+server's `--fuel-rate` (100 percent by default). `--understeer` keeps that
+many percent more cornering grip at the rear than it uses, so the front reaches
+its limit first: a margin against oversteer the sim can't feel. The bars and
+the rest are chosen with it. It exits 2 on a usage mistake
 and 1 when the car or track can't be read.
 
 From code:

@@ -30,7 +30,7 @@ export interface PlanOptions {
   fuelRate?: number
   /** The driver's setup, a setup file's values by section: compared with, and kept to, in place of the car's default. */
   base?: Record<string, number>
-  /** Share by which the rear's cornering grip is kept above the front's; none when absent. */
+  /** Share of cornering grip the rear keeps over what it uses, so the front reaches its limit first; none when absent. */
   understeer?: number
 }
 
@@ -100,7 +100,7 @@ export function plan(given: Car, track: LapTrack, trackName: string, o: PlanOpti
         ]),
     ...(o.understeer
       ? [
-          `the rear's cornering grip kept ${Number((o.understeer * 100).toPrecision(6))}% above the front's, as you asked`,
+          `the rear kept ${Number((o.understeer * 100).toPrecision(6))}% more cornering grip than it uses, so the front reaches its limit first, as you asked`,
         ]
       : []),
     ...car.warnings,

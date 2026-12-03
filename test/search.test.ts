@@ -484,6 +484,20 @@ describe("searching a car's anti-roll bars", () => {
     expect([found.worth.ARB_FRONT, found.worth.ARB_REAR]).toEqual([0, 0])
   })
 
+  it("searches the one bar the setup offers, the other held exactly as the car has it", () => {
+    const c = even()
+    const rear = 10_000.000000001
+    const front = {
+      ...c,
+      ranges: { arbFront: c.ranges.arbFront },
+      suspension: { ...c.suspension, rear: { ...c.suspension.rear, arb: rear } },
+    }
+    const found = optimize(front, bend)
+    expect(found.setup.arb!.rear).toBe(rear)
+    expect(found.setup.arb!.front).not.toBe(20_000)
+    expect(found.worth.ARB_FRONT).toBeGreaterThan(0)
+  })
+
   it("holds a bar the setup sets by clicks as its click", () => {
     const found = optimize(even(true), bend)
     expect(found.values.ARB_FRONT).toBe(found.setup.arb!.front / 5000 - 1)

@@ -66,9 +66,9 @@ export interface SimOptions {
   /** Calibration: cornering grip's multiplier by speed, m/s, on top of `grip`. */
   cornerGrip?: Lut
   /**
-   * Share by which the rear's cornering grip is kept above the front's at
-   * the limit: the driver's margin against oversteer, which a steady-state
-   * lap can't feel. None when absent: the car as balanced as it is.
+   * Share of cornering grip the rear keeps over what it uses, so the front
+   * reaches its limit first: the driver's margin against oversteer, which a
+   * steady-state lap can't feel. None when absent: the car as balanced as it is.
    */
   understeer?: number
 }

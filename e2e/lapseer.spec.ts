@@ -215,7 +215,7 @@ test("keeps the rear grippier by the margin typed, and says so", async ({ page }
   await yours(page, "base.ini")
   await find(page).click()
   await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
-  await expect(shown(page, "the rear's cornering grip kept 30% above the front's")).toBeAttached()
+  await expect(shown(page, "the rear kept 30% more cornering grip than it uses")).toBeAttached()
   expect((await download(page)).text).toBe(want.saved)
 })
 

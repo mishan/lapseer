@@ -54,10 +54,27 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
   const tow = o.towCurve ? lut(o.towCurve, o.towGap ?? 15) : 0
   const weight = o.towCurve ? (o.towWeight ?? 0.5) : 0
   const assumptions: string[] = []
-  const laps = (setup: Setup) => {
+  // The rounds come back to setups they've timed: a third of a search's laps, timed once.
+  const timed = new Map<string, ReturnType<typeof run>>()
+  const run = (setup: Setup) => {
     const alone = simulate(car, setup, track, o)
     const towed = weight > 0 ? simulate(car, setup, track, { ...o, tow }) : undefined
     return { alone, towed, score: (1 - weight) * alone.time + weight * (towed?.time ?? 0) }
+  }
+  const laps = (setup: Setup) => {
+    const key = JSON.stringify([
+      setup.gears,
+      setup.final,
+      setup.frontShare,
+      setup.wingAngles,
+      setup.arb,
+    ])
+    let l = timed.get(key)
+    if (!l) {
+      l = run(setup)
+      timed.set(key, l)
+    }
+    return l
   }
   const own: Setup =
     car.gears.kind === "each"
@@ -467,11 +484,15 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
       }
       return c
     }
+    // A step of an adjustable bar; one the setup can't change stays exactly as it is.
+    const step = (end: "front" | "rear", by: number) => {
+      const b = bars.find((x) => x.end === end)
+      return b ? Number((at.at[end] + by * b.range.step).toPrecision(12)) : at.at[end]
+    }
     const within = (end: "front" | "rear", v: number) => {
       const b = bars.find((x) => x.end === end)
-      return b ? offers(b.range, v) : v === with_.arb![end]
+      return !b || offers(b.range, v)
     }
-    const stepOf = (end: "front" | "rear") => bars.find((x) => x.end === end)?.range.step ?? 0
     // From the nearest pair the setup offers: a step from a value off them is off them too.
     const start = { ...with_.arb! }
     for (const { end, range } of bars) start[end] = nearest(stepsOf(range), start[end])
@@ -482,8 +503,8 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
       for (const df of [-1, 0, 1])
         for (const dr of [-1, 0, 1]) {
           const arb = {
-            front: Number((at.at.front + df * stepOf("front")).toPrecision(12)),
-            rear: Number((at.at.rear + dr * stepOf("rear")).toPrecision(12)),
+            front: step("front", df),
+            rear: step("rear", dr),
           }
           if (within("front", arb.front) && within("rear", arb.rear)) next.push(arb)
         }
