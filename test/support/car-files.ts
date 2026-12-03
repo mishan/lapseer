@@ -20,6 +20,7 @@ export const CAR: Record<string, string> = {
     "[TRACTION]\nTYPE=FWD",
     "[GEARS]\nCOUNT=3\nGEAR_1=2.9\nGEAR_2=1.8\nGEAR_3=1.238\nFINAL=3.462",
     "[GEARBOX]\nCHANGE_UP_TIME=90\nINERTIA=0.014",
+    "[DIFFERENTIAL]\nPOWER=0.30\nPRELOAD=40",
   ].join("\n"),
   "setup.ini": [
     "[GEARS]\nUSE_GEARSET=0",
@@ -31,6 +32,8 @@ export const CAR: Record<string, string> = {
     "[WING_1]\nMIN=0\nMAX=10\nSTEP=1",
     "[ARB_FRONT]\nMIN=5000\nMAX=45000\nSTEP=5000",
     "[ARB_REAR]\nMIN=0\nMAX=16000\nSTEP=2000",
+    "[DIFF_POWER]\nMIN=10\nMAX=90\nSTEP=10",
+    "[DIFF_PRELOAD]\nMIN=0\nMAX=100\nSTEP=20",
   ].join("\n"),
   "1st.rto": "13//38|2.923 ; Hewland\n13//37|2.9\n",
   "3rd.rto": "18//25|1.389\n21//26|1.238\n17//19|1.118\n",

@@ -48,7 +48,9 @@ half). `--race-laps` or `--race-minutes` sets the race to fuel for, at the
 server's `--fuel-rate` (100 percent by default). `--understeer` keeps that
 many percent more cornering grip at the rear than it uses, so the front reaches
 its limit first: a margin against oversteer the sim can't feel. The bars and
-the rest are chosen with it. It exits 2 on a usage mistake
+the rest are chosen with it. The differential is the car's own, or the
+setup's, never searched, as the sim can't feel a locked one pushing wide; the
+assumptions say what locking it would gain. It exits 2 on a usage mistake
 and 1 when the car or track can't be read.
 
 From code:

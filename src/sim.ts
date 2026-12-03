@@ -361,11 +361,31 @@ export function forces(car: Car, setup: Setup, o: SimOptions = {}) {
     lateral: number,
     use: { front: number; rear: number },
   ) => {
-    const capacity = axleGrip(f, r, lateral, false)
+    const g = tireGrip(f, r, lateral, false)
+    // Each tire with what its share of the turn leaves it, the axle's share.
+    const axle = (pair: Pair, u: number, radius: number) => {
+      const a = ellipse(pair.outside, u)
+      const b = ellipse(pair.inside, u)
+      return differential(Math.min(a, b), Math.max(a, b), radius)
+    }
     return (
-      (car.drive !== "RWD" ? ellipse(capacity.front, use.front) : 0) +
-      (car.drive !== "FWD" ? ellipse(capacity.rear, use.rear) : 0)
+      (car.drive !== "RWD" ? axle(g.front, use.front, car.tires.front.radius) : 0) +
+      (car.drive !== "FWD" ? axle(g.rear, use.rear, car.tires.rear.radius) : 0)
     )
+  }
+  /**
+   * What a driven axle's two tires pull together, the lighter able to take
+   * `lo` and the other `hi`. An open differential gives both the same torque,
+   * so the lighter tire's limit is each's; a limited-slip one lets the other
+   * take more by up to its locking torque, the preload and its share of the
+   * torque through it: d <= preload / r + power x (2 lo + d). All-wheel
+   * drive's differentials are left out: each tire pulls with its own grip.
+   */
+  const differential = (lo: number, hi: number, radius: number) => {
+    const d = car.diff
+    if (!d || car.drive === "AWD" || d.power >= 1) return lo + hi
+    const more = (d.preload / radius + 2 * d.power * lo) / (1 - d.power)
+    return Math.min(lo + hi, 2 * lo + more)
   }
   /** Drag from the tires' slip angle: each axle's lateral force tilted back by the angle the grip in use there needs. */
   const cornering = (lateral: number, use: { front: number; rear: number }) => {

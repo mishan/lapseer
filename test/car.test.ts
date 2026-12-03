@@ -283,12 +283,58 @@ describe("a car's data", () => {
     expect(car.warnings).toEqual(["setup.ini sets WING_7, which aero.ini doesn't have; left out"])
   })
 
-  it("reads the brake balance, fuel and anti-roll bars the setup offers", () => {
+  it.each([
+    [
+      "a limited-slip one",
+      "[DIFFERENTIAL]\nPOWER=0.6\nPRELOAD=90",
+      { power: 0.6, preload: 90 },
+      [],
+    ],
+    [
+      "none",
+      "",
+      undefined,
+      [
+        "drivetrain.ini has no usable [DIFFERENTIAL] POWER and PRELOAD; the driven tires pull as if locked",
+      ],
+    ],
+    [
+      "one with no preload",
+      "[DIFFERENTIAL]\nPOWER=0.6",
+      undefined,
+      [
+        "drivetrain.ini has no usable [DIFFERENTIAL] POWER and PRELOAD; the driven tires pull as if locked",
+      ],
+    ],
+  ])("reads the differential: %s", (_, section, diff, warnings) => {
+    const car = read({
+      "drivetrain.ini": CAR["drivetrain.ini"]!.replace(
+        "[DIFFERENTIAL]\nPOWER=0.30\nPRELOAD=40",
+        section,
+      ),
+    })
+    expect([car.diff, car.warnings]).toEqual([diff, warnings])
+  })
+
+  it("reads no differential for all-wheel drive, whose differentials aren't modeled, and says nothing", () => {
+    const car = read({ "drivetrain.ini": CAR["drivetrain.ini"]!.replace("TYPE=FWD", "TYPE=AWD") })
+    expect([car.drive, car.diff, car.warnings]).toEqual(["AWD", undefined, []])
+  })
+
+  it("refuses a differential locking less than none", () => {
+    expect(() =>
+      read({ "drivetrain.ini": CAR["drivetrain.ini"]!.replace("POWER=0.30", "POWER=-0.1") }),
+    ).toThrow("drivetrain.ini has a differential locking less than none")
+  })
+
+  it("reads the brake balance, fuel, anti-roll bars and differential the setup offers", () => {
     expect(read().ranges).toEqual({
       frontBias: { setting: "FRONT_BIAS", min: 70, max: 85, step: 1 },
       fuel: { setting: "FUEL", min: 1, max: 60, step: 1 },
       arbFront: { setting: "ARB_FRONT", min: 5000, max: 45000, step: 5000 },
       arbRear: { setting: "ARB_REAR", min: 0, max: 16000, step: 2000 },
+      diffPower: { setting: "DIFF_POWER", min: 10, max: 90, step: 10 },
+      diffPreload: { setting: "DIFF_PRELOAD", min: 0, max: 100, step: 20 },
     })
   })
 
