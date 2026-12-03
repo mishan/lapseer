@@ -41,13 +41,14 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && vite build web",
     "prepack": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc && tsc -p web",
+    "typecheck": "tsc && tsc -p web && tsc -p e2e",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "test": "vitest run",
     "web": "vite web",
-    "web:build": "vite build web"
+    "web:build": "vite build web",
+    "test:browser": "vite build web && playwright test"
   },
   "dependencies": {
     "ac-ai-line": "^0.1.1",
@@ -55,9 +56,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.10",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2",
-    "vitest": "^4.1.11",
-    "vite": "^8.3.4"
+    "vite": "^8.3.4",
+    "vitest": "^4.1.11"
   }
 }

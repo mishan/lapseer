@@ -1,10 +1,10 @@
-import { acdKey } from "ac-cardata"
 import { describe, expect, it } from "vitest"
 
 import { plan } from "../../src/plan.js"
 import { carFromFiles } from "../../src/car.js"
 import { trackFromLine } from "../../src/track.js"
 import { run } from "../../web/src/engine.js"
+import { pack as packFiles } from "../support/acd.js"
 import { CAR } from "../support/car-files.js"
 import { circle } from "../support/fast-lane.js"
 
@@ -13,19 +13,7 @@ const files = new Map(Object.entries(CAR).map(([k, v]) => [k, bytes(v)]))
 const line = circle(150, "left")
 const inputs = { car: "touring", track: "ring", options: { raceLaps: 5 } }
 
-/** An archive as the game's tools write one, under `folder`'s key. */
-function pack(folder: string): Uint8Array {
-  const key = acdKey(folder)
-  const parts: number[] = []
-  const i32 = (n: number) => parts.push(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255)
-  for (const [name, body] of files) {
-    i32(name.length)
-    parts.push(...bytes(name))
-    i32(body.length)
-    for (const [i, b] of body.entries()) i32((b + key.charCodeAt(i % key.length)) & 255)
-  }
-  return Uint8Array.from(parts)
-}
+const pack = (folder: string) => packFiles(folder, files)
 
 describe("a run in the background worker", () => {
   it("answers as plan() does, for the inputs it was given, from a data folder or an archive", () => {
