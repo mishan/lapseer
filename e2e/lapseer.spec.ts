@@ -26,6 +26,8 @@ interface Probe {
   /** Hold the worker's replies back, so a search stays running. */
   hold: boolean
   crashAfterPlan: boolean
+  /** Explanations kept back until a test lets them through. */
+  holdExplained: boolean
 }
 
 /**
@@ -50,6 +52,7 @@ test.beforeEach(async ({ page }) => {
       workerFail: false,
       hold: false,
       crashAfterPlan: false,
+      holdExplained: false,
     }
     Object.assign(window, { probe })
     const Native = window.Worker
@@ -64,6 +67,10 @@ test.beforeEach(async ({ page }) => {
           set(handler: (e: MessageEvent) => void) {
             own.set!.call(this, (e: MessageEvent) => {
               if (probe.hold) return
+              if (probe.holdExplained && e.data?.kind === "explained") {
+                const release = () => (probe.holdExplained ? setTimeout(release, 20) : handler(e))
+                return release()
+              }
               if (probe.crashAfterPlan && e.data?.kind === "explained") {
                 this.dispatchEvent(new ErrorEvent("error", { message: "out of memory" }))
                 return
@@ -492,4 +499,15 @@ test("keeps the setup and says so when working out why fails", async ({ page }) 
   await expect(shown(page, "LapSeer couldn't work out why these. The setup stands.")).toBeVisible()
   await expect(shown(page, "Working out why these…")).toHaveCount(0)
   await expect(page.locator(".why")).toHaveCount(0)
+})
+
+test("keeps the save's note when the explanation arrives after the save", async ({ page }) => {
+  await setProbe(page, { holdExplained: true })
+  await search(page, "touring", "base.ini")
+  await expect(page.locator(".lap")).toBeVisible()
+  await download(page)
+  await expect(shown(page, "Saved lapseer.ini")).toBeVisible()
+  await setProbe(page, { holdExplained: false })
+  await expect(page.locator(".why")).toBeVisible()
+  await expect(shown(page, "Saved lapseer.ini")).toBeVisible()
 })

@@ -72,7 +72,8 @@ function dispatch(event: Act) {
   const out = update(state, event)
   state = out.state
   // A save note is about the result it was saved from.
-  if (event.kind !== "reply" && event.kind !== "cancel") notes.save = ""
+  if (event.kind !== "reply" && event.kind !== "cancel" && event.kind !== "explained")
+    notes.save = ""
   for (const effect of out.effects) void act(effect)
   const run = state.run
   if (run !== before)
@@ -390,7 +391,7 @@ function runSection() {
     run.kind === "found" && results(run.plan, run.inputs.car, run.inputs.track, run.inputs.yours),
     run.kind === "found" &&
       (run.explained
-        ? whyCharts(run.explained.curves, run.explained.gap, TIE)
+        ? whyCharts(run.explained.curves, run.explained.gap, TIE, against(run.inputs.yours))
         : run.explained === null
           ? h("p", { class: "hint" }, "LapSeer couldn't work out why these. The setup stands.")
           : h("p", { class: "hint", role: "status" }, "Working out why these…")),
@@ -491,7 +492,7 @@ function downloadSection(
     const { base } = save
     // A result changed while the base was read is no longer the one to save.
     const from = state.run
-    const stale = () => state.run !== from
+    const stale = () => !same(from)
     const name = save.name.replace(/\.ini$/i, "") || "lapseer"
     if (!base)
       notes.save = here
@@ -775,7 +776,7 @@ function telemetristSave(
       values: fileValues(plan),
     })
     busy = false
-    if (state.run !== from) return render()
+    if (!same(from)) return render()
     notes.save =
       saved.kind === "saved"
         ? [
@@ -915,11 +916,22 @@ function prefill() {
   void lookUpSaving()
 }
 
+const against = (yours: string | undefined) =>
+  yours === undefined ? "the car's own setup" : `your setup ${yours}`
+
 function gainText(plan: { baselineLapTime: number; lapTime: number }, yours?: string) {
   const gain = plan.baselineLapTime - plan.lapTime
-  const against = yours === undefined ? "the car's own setup" : `your setup ${yours}`
-  return gain > 0.0005 ? `${gain.toFixed(3)} s faster than ${against}` : `the same as ${against}`
+  return gain > 0.0005
+    ? `${gain.toFixed(3)} s faster than ${against(yours)}`
+    : `the same as ${against(yours)}`
 }
+
+/**
+ * Whether the result shown is still `from`: its explanation arriving changes
+ * the run, not the result, so the job is what tells.
+ */
+const same = (from: State["run"]) =>
+  from.kind === "found" && state.run.kind === "found" && state.run.job === from.job
 
 /** Whether telemetrist hands over a saved setup's text, which comparing with it needs. */
 const canRead = () => source.kind === "telemetrist" && source.hello.features.includes("setup")
