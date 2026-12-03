@@ -293,16 +293,14 @@ function tables(curves: readonly Curve[], gap: readonly GapPoint[]) {
   const head = html("tr")
   head.append(html("th", "", "Distance"), html("th", "num", "Ahead"))
   table.append(head)
-  const step = Math.max(1, Math.round(gap.length / 20))
-  for (const [i, g] of gap.entries())
-    if (i % step === 0 || i === gap.length - 1) {
-      const row = html("tr")
-      row.append(
-        html("td", "", `${(g.s / 1000).toFixed(2)} km`),
-        html("td", "num", seconds(-g.seconds)),
-      )
-      table.append(row)
-    }
+  for (const g of gap) {
+    const row = html("tr")
+    row.append(
+      html("td", "", `${(g.s / 1000).toFixed(2)} km`),
+      html("td", "num", seconds(-g.seconds)),
+    )
+    table.append(row)
+  }
   details.append(table)
   return details
 }
