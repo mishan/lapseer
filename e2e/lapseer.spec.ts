@@ -435,6 +435,10 @@ test("shows why: each setting's stake and curve, and the gap round the lap, as t
   await expect(page.locator(".chart-tables td", { hasText: "chosen" })).toHaveCount(
     want.explained.curves.length,
   )
+  // Every point the gap chart plots, a row each under the header.
+  await expect(page.locator(".chart-tables table").last().locator("tr")).toHaveCount(
+    want.explained.gap.length + 1,
+  )
   // The keyboard reaches what hovering shows.
   const tip = page.locator(".chart.wide .chart-tip")
   await page.locator(".chart.wide svg").focus()

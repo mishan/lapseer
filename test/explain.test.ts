@@ -56,12 +56,12 @@ describe("why a plan chose what it did", () => {
   })
 
   it("times no gear choice that leaves the gears not falling, first to top", () => {
-    const third = curves.find((c) => c.setting === "GEAR_3")!
-    const second = p.ratios.gears[1]!
-    for (const [i, point] of third.points.entries()) {
-      const r = Number(/\(([\d.]+)\)$|^([\d.]+)$/.exec(point.label)!.slice(1).find(Boolean))
-      if (r >= second) expect(point.time, `${i}`).toBeUndefined()
-    }
-    expect(third.points.some((pt) => pt.time !== undefined)).toBe(true)
+    // A third taller than the fixed second, 1.8, offered beside the legal ones.
+    const tall = carFromFiles("touring", files({ "3rd.rto": `20//10|2.000\n${CAR["3rd.rto"]}` }))
+    const third = explain(tall, track, plan(tall, track, "test")).curves.find(
+      (c) => c.setting === "GEAR_3",
+    )!
+    expect(third.points[0]).toEqual({ label: "20//10 (2.000)" })
+    expect(third.points.slice(1).every((pt) => pt.time !== undefined)).toBe(true)
   })
 })
