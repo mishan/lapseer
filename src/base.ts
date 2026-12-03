@@ -4,7 +4,7 @@
  * keeps to it where a choice gains nothing, and measures the gap from it.
  */
 
-import type { Car, Range, RatioSetting } from "./car.js"
+import { type Car, type Range, type RatioSetting, fromStored } from "./car.js"
 
 /** On one of the range's steps, as the search offers them; float noise allowed. */
 const offered = (r: Range, v: number) => {
@@ -50,8 +50,9 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
 
   const wings = car.wings.map((w) => {
     const range = w.setting
-    const angle = range && values[range.setting]
-    if (!range || angle === undefined) return w
+    const held = range && values[range.setting]
+    if (!range || held === undefined) return w
+    const angle = fromStored(range, held)
     if (!offered(range, angle)) {
       unread.push(range.setting)
       return w

@@ -4,7 +4,7 @@
  * the time the plan gains on the car's own setup, round the lap.
  */
 
-import type { Car } from "./car.js"
+import { type Car, stored, fromStored } from "./car.js"
 import { type Plan, type PlanOptions, searchOptions, theirs } from "./plan.js"
 import { stepsOf } from "./search.js"
 import { ownSetup, type Setup, simulate } from "./sim.js"
@@ -119,9 +119,9 @@ export function explain(
     curves.push(
       curve(
         range.setting,
-        nearest(steps, values[range.setting]!),
+        nearest(steps, fromStored(range, values[range.setting]!)),
         steps.map((angle) => ({
-          label: `${angle}`,
+          label: `${stored(range, angle)}`,
           setup: { ...setup, wingAngles: { ...setup.wingAngles, [range.setting]: angle } },
         })),
       ),

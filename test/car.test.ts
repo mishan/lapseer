@@ -253,6 +253,24 @@ describe("a car's data", () => {
     ])
   })
 
+  it.each([
+    ["SHOW_CLICKS=2", { clicks: true }],
+    ["SHOW_CLICKS=1", { clicks: true }],
+    ["SHOW_CLICKS=0", {}],
+    ["", {}],
+  ])("reads a setting with %s as held by its click, or not", (line, clicks) => {
+    const car = read({
+      "setup.ini": CAR["setup.ini"]!.replace("[WING_1]", `[WING_1]\n${line}`),
+    })
+    expect(car.wings[1]!.setting).toEqual({
+      setting: "WING_1",
+      min: 0,
+      max: 10,
+      step: 1,
+      ...clicks,
+    })
+  })
+
   it("reads the angles the setup offers each wing, by the aero.ini wing its section names", () => {
     expect(read().wings.map((w) => w.setting)).toEqual([
       undefined,
@@ -297,6 +315,15 @@ describe("a car's data", () => {
       "[FUEL]\nMIN=5\nMAX=60",
       {},
       ["setup.ini FUEL has no STEP; left out"],
+    ],
+    [
+      "a balance and fuel set by clicks",
+      "[FRONT_BIAS]\nMIN=50\nMAX=70\nSTEP=1\nSHOW_CLICKS=1\n[FUEL]\nMIN=1\nMAX=60\nSTEP=1\nSHOW_CLICKS=2",
+      {},
+      [
+        "setup.ini FRONT_BIAS is set by clicks, which this doesn't read; left out",
+        "setup.ini FUEL is set by clicks, which this doesn't read; left out",
+      ],
     ],
   ])("reads no ranges from %s", (_, setup, ranges, warnings) => {
     const car = read({ "setup.ini": setup })

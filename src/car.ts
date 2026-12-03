@@ -49,6 +49,21 @@ export interface Range {
   min: number
   max: number
   step: number
+  /**
+   * `SHOW_CLICKS` is set: a setup file and the game's setup app hold the
+   * setting as its step's number from MIN, 0 to N, not its value.
+   */
+  clicks?: true
+}
+
+/** A range's value as a setup file holds it. */
+export function stored(range: Range, value: number): number {
+  return range.clicks ? Math.round((value - range.min) / range.step) : value
+}
+
+/** A setup file's number for a range, as its value. */
+export function fromStored(range: Range, held: number): number {
+  return range.clicks ? Number((range.min + held * range.step).toPrecision(12)) : held
 }
 
 export interface GearSet {
@@ -274,8 +289,23 @@ export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array
         warn(`setup.ini ${section}.${k} is "${raw[i]}"; read as ${[min, max, step][i]}`)
     // A step too fine to count through is no setup's, and would never end.
     if (min <= max && step > 0 && (max - min) / step <= MOST_STEPS && min + step !== min)
-      return { setting: section, min, max, step }
+      return {
+        setting: section,
+        min,
+        max,
+        step,
+        ...(atof(str("setup.ini", section, "SHOW_CLICKS") ?? "0") > 0
+          ? { clicks: true as const }
+          : {}),
+      }
     warn(`setup.ini ${section} runs from ${min} to ${max} in steps of ${step}; left out`)
+    return undefined
+  }
+  /** A range only ever read and written as its value; none of the library's cars sets one by clicks. */
+  const valued = (section: string): Range | undefined => {
+    const r = range(section)
+    if (!r?.clicks) return r
+    warn(`setup.ini ${section} is set by clicks, which this doesn't read; left out`)
     return undefined
   }
   const setting = (section: string, own: number): RatioSetting => {
@@ -538,8 +568,8 @@ export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array
       ...(typeof consumption === "number" ? { consumption } : {}),
     },
     ranges: {
-      ...(range("FRONT_BIAS") ? { frontBias: range("FRONT_BIAS")! } : {}),
-      ...(range("FUEL") ? { fuel: range("FUEL")! } : {}),
+      ...(valued("FRONT_BIAS") ? { frontBias: valued("FRONT_BIAS")! } : {}),
+      ...(valued("FUEL") ? { fuel: valued("FUEL")! } : {}),
     },
     frontWeight: num("suspensions.ini", "BASIC", "CG_LOCATION"),
     wheelbase: num("suspensions.ini", "BASIC", "WHEELBASE"),

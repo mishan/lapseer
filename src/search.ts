@@ -6,7 +6,7 @@
  * nothing here can tell what it's worth, unless one below it must pass it.
  */
 
-import { type Car, type Lut, lut, type Range, type RatioSetting } from "./car.js"
+import { type Car, type Lut, lut, type Range, type RatioSetting, stored } from "./car.js"
 import { type Lap, type Setup, type SimOptions, simulate } from "./sim.js"
 import { bestGearbox, exposure } from "./gearbox.js"
 import { type Candidate, pick } from "./pick.js"
@@ -23,7 +23,7 @@ export interface SearchOptions extends SimOptions {
 
 export interface Found {
   setup: Setup
-  /** setup.ini sections searched, changed or not: for a ratio, the index of its choice; for a range, its value. */
+  /** setup.ini sections searched, changed or not, as a setup file holds them: for a ratio, the index of its choice; for a range, its value, or its click. */
   values: Record<string, number>
   /** For a car choosing whole gearboxes: which one, by its place in the list. */
   gearSet?: number
@@ -393,7 +393,8 @@ export function optimize(car: Car, track: LapTrack, o: SearchOptions = {}): Foun
         if (!changed) break
       }
       extras.wingAngles = angles
-      Object.assign(values, angles)
+      for (const { range } of adjustable)
+        values[range.setting] = stored(range, angles[range.setting]!)
       assumptions.push(
         "wings for the grip, drag and load on each axle they give, not how they balance the car's handling, which the sim can't judge yet",
       )

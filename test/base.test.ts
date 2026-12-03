@@ -93,3 +93,41 @@ describe("comparing with the driver's setup", () => {
     expect(theirs).toEqual(car)
   })
 })
+
+describe("a wing the setup holds by its click", () => {
+  // Steps of two degrees, so a click and an angle differ.
+  const clicked = carFromFiles(
+    "touring",
+    new Map(
+      Object.entries({
+        ...CAR,
+        "setup.ini": CAR["setup.ini"]!.replace(
+          "[WING_1]\nMIN=0\nMAX=10\nSTEP=1",
+          "[WING_1]\nMIN=0\nMAX=10\nSTEP=2\nSHOW_CLICKS=2",
+        ),
+      }).map(([k, v]) => [k, Uint8Array.from(Buffer.from(v, "latin1"))]),
+    ),
+  )
+  const found = plan(clicked, track, "test")
+
+  it("saves the click, and reads it back as the angle", () => {
+    const angle = found.ratios.wingAngles!.WING_1!
+    expect(angle).toBeGreaterThan(0)
+    expect(fileValues(found).WING_1).toBe(angle / 2)
+    const { car: theirs, unread } = withBase(clicked, fileValues(found))
+    expect(unread).toEqual([])
+    expect(theirs.wings.find((w) => w.setting)?.angle).toBe(angle)
+  })
+
+  it("labels the wing's curve by click, the plan's own at the chosen point", () => {
+    const wing = explain(clicked, track, found).curves.find((c) => c.setting === "WING_1")!
+    expect(wing.points.map((p) => p.label)).toEqual(["0", "1", "2", "3", "4", "5"])
+    expect(wing.points[wing.chosen]!.label).toBe(String(found.values.WING_1))
+    expect(wing.points[wing.chosen]!.time).toBeCloseTo(found.lapTime, 9)
+  })
+
+  // 6 is an angle the wing offers, but no click.
+  it("leaves a click past its last as the car's own, and says so", () => {
+    expect(withBase(clicked, { WING_1: 6 })).toEqual({ car: clicked, unread: ["WING_1"] })
+  })
+})
