@@ -634,17 +634,25 @@ export function simulate(car: Car, setup: Setup, track: LapTrack, o: SimOptions 
     const grip = traction(f, r, lateral, use)
     const limitSpeed = car.engine.limiter / rpmAt(1, gear)
     const over = v > limitSpeed * (1 + 1e-9)
-    const slipping = force(v, gear) > grip
     const push = shifting > 0 || over ? 0 : Math.min(force(v, gear), grip)
     const resist =
       drag(v) + rolling(v) + cornering(lateral, use) + m * G * Math.sin(geometry[i]!.slope)
-    const spinning = !shifting && !over && slipping
+    // The engine pulls everything, the driven wheels and itself too, unless
+    // that would ask more of the tires than their grip: then they spin up,
+    // and the grip pulls the rest. Whichever is less: comparing the engine's
+    // force with the grip alone, an engine just strong enough to spin the
+    // wheels shed its own mass, and less grip could pull harder.
     a =
-      (push - resist) /
-      model.inertial(shifting > 0 || spinning ? 0 : model.gearing(gear), {
-        front: spinning && car.drive !== "RWD" ? 0 : 2,
-        rear: spinning && car.drive !== "FWD" ? 0 : 2,
-      })
+      shifting > 0 || over
+        ? -resist / model.inertial(0)
+        : Math.min(
+            (force(v, gear) - resist) / model.inertial(model.gearing(gear)),
+            (push - resist) /
+              model.inertial(0, {
+                front: car.drive !== "RWD" ? 0 : 2,
+                rear: car.drive !== "FWD" ? 0 : 2,
+              }),
+          )
     const dt = ds / Math.max(v, 0.1)
     shifting = Math.max(0, shifting - dt)
     const next = Math.sqrt(Math.max(0, v * v + 2 * a * ds))

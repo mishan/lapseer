@@ -1455,6 +1455,22 @@ describe("a differential sharing the drive between the driven tires", () => {
     },
   )
 
+  it("never laps slower for locking more, out of a hairpin onto a straight, its engine turning with real inertia", () => {
+    const hairpin = track([
+      ...Array.from({ length: 30 }, () => ({ ...flat, curvature: 1 / 25 })),
+      ...Array.from({ length: 300 }, () => flat),
+    ])
+    // An engine just strong enough to spin its wheels mustn't shed its own
+    // inertia and pull harder than one whose tires hold.
+    const turning = (power: number) => {
+      const c = with_({ power, preload: 0 })
+      return { ...c, engine: { ...c.engine, inertia: 0.3 } }
+    }
+    const times = Array.from({ length: 21 }, (_, k) => lap(turning(k / 20), hairpin).time)
+    for (let k = 1; k < times.length; k++)
+      expect(times[k], `power ${k / 20}`).toBeLessThanOrEqual(times[k - 1]! + 1e-9)
+  })
+
   it("leaves all-wheel drive pulling with every tire's own grip", () => {
     const lateral = 10
     expect(pull(with_({ power: 0, preload: 0 }, "AWD"), lateral)).toBeCloseTo(
