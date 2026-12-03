@@ -12,7 +12,16 @@ import type { Plan, PlanOptions } from "../../src/plan.js"
 export interface Inputs {
   car: string
   track: string
+  /** With the driver's setup's values as `base` when they gave one. */
   options: PlanOptions
+  /** The name of the driver's setup it compares with. */
+  yours?: string
+}
+
+/** One of the driver's setups: its name, and its values by section. */
+export interface Yours {
+  name: string
+  values: Record<string, number>
 }
 
 export type Run =
@@ -25,6 +34,8 @@ export interface State {
   car?: string
   track?: string
   options: PlanOptions
+  /** The driver's setup to compare with; the car's default when none. */
+  yours?: Yours
   /** The last job started; a reply to any other is stale. */
   job: number
   run: Run
@@ -34,6 +45,7 @@ export type Event =
   | { kind: "car"; name: string }
   | { kind: "track"; name: string }
   | { kind: "options"; options: PlanOptions }
+  | { kind: "yours"; yours?: Yours }
   | { kind: "start" }
   | { kind: "cancel" }
   | {
@@ -55,9 +67,14 @@ export function update(state: State, event: Event): { state: State; effects: Eff
   switch (event.kind) {
     case "car":
     case "track":
-    case "options": {
+    case "options":
+    case "yours": {
+      const { yours: _, ...rest } = state
+      // A setup is one car's: another car's is no setup to compare with.
+      const drop = event.kind === "yours" || (event.kind === "car" && event.name !== state.car)
       const next: State = {
-        ...state,
+        ...(drop ? rest : state),
+        ...(event.kind === "yours" && event.yours ? { yours: event.yours } : {}),
         ...(event.kind === "car" ? { car: event.name } : {}),
         ...(event.kind === "track" ? { track: event.name } : {}),
         ...(event.kind === "options" ? { options: event.options } : {}),
@@ -69,7 +86,7 @@ export function update(state: State, event: Event): { state: State; effects: Eff
     case "start": {
       if (state.car === undefined || state.track === undefined) return { state, effects: [] }
       const job = state.job + 1
-      const inputs: Inputs = { car: state.car, track: state.track, options: state.options }
+      const inputs = current(state)!
       return {
         state: { ...state, job, run: { kind: "running", job, inputs } },
         effects: [...stop, { kind: "start", job, inputs }],
@@ -118,9 +135,14 @@ export function update(state: State, event: Event): { state: State; effects: Eff
 
 /** The inputs the page's choices make now, or none until both are chosen. */
 export function current(state: State): Inputs | undefined {
-  return state.car === undefined || state.track === undefined
-    ? undefined
-    : { car: state.car, track: state.track, options: state.options }
+  if (state.car === undefined || state.track === undefined) return undefined
+  const { yours } = state
+  return {
+    car: state.car,
+    track: state.track,
+    options: yours ? { ...state.options, base: yours.values } : state.options,
+    ...(yours ? { yours: yours.name } : {}),
+  }
 }
 
 function same(a: Inputs, b: Inputs): boolean {

@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test"
 
 import { curveChart, flat, stakes } from "../web/src/charts.js"
 import { lap } from "../web/src/show.js"
-import { content, expected, shortLine } from "./fixtures.js"
+import { baseValues, content, expected, shortLine } from "./fixtures.js"
 
 const at = content()
 // At exit, not afterAll: a test worker can come back to this file after an afterAll.
@@ -141,15 +141,21 @@ async function race(page: Page, unit: "laps" | "minutes", n: number) {
 }
 
 /** Picks the car and the ring, and searches for a five-lap race. */
-async function search(page: Page, car = "touring") {
+async function search(page: Page, car = "touring", base?: string) {
   await pickCar(page, car)
   await pickTrack(page, "ring")
   await race(page, "laps", 5)
+  if (base) await yours(page, base)
   await find(page).click()
 }
 
-async function download(page: Page, base?: string, name?: string) {
-  if (base) await page.getByLabel("One of your setups for this car").setInputFiles(at.setup(base))
+/** Picks the driver's setup, to compare with and save over, and waits while it's read. */
+async function yours(page: Page, base: string) {
+  await page.getByLabel("One of your setups for this car").setInputFiles(at.setup(base))
+  await expect(page.locator("label", { hasText: "Your setup" }).locator(".chosen")).toHaveText(base)
+}
+
+async function download(page: Page, name?: string) {
   if (name) await page.locator('[data-id="name"]').fill(name)
   const [saved] = await Promise.all([
     page.waitForEvent("download"),
@@ -165,24 +171,30 @@ test("finds what the engine finds in Node, and saves it over the driver's own, f
     ["touring", "base.ini"],
     ["packed", "base-packed.ini"],
   ] as const) {
-    const want = expected(car, "ring", { raceLaps: 5 })
-    await search(page, car)
+    const want = expected(car, "ring", { raceLaps: 5, base: baseValues(car) })
+    await search(page, car, base)
     await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
-    expect((await download(page, base)).text).toBe(want.saved)
+    await expect(shown(page, `faster than your setup ${base.replace(".ini", "")}`)).toBeVisible()
+    expect((await download(page)).text).toBe(want.saved)
     await expect(shown(page, `setups\\${car}\\ring\\`)).toBeVisible()
   }
 })
 
 test("passes a race in minutes and the server's fuel rate to the engine", async ({ page }) => {
-  const want = expected("touring", "ring", { raceMinutes: 12, fuelRate: 150 })
+  const want = expected("touring", "ring", {
+    raceMinutes: 12,
+    fuelRate: 150,
+    base: baseValues("touring"),
+  })
   await pickCar(page, "touring")
   await pickTrack(page, "ring")
   await race(page, "minutes", 12)
   await page.locator('[data-id="rate"]').fill("150")
   await page.locator('[data-id="rate"]').blur()
+  await yours(page, "base.ini")
   await find(page).click()
   await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
-  expect((await download(page, "base.ini")).text).toBe(want.saved)
+  expect((await download(page)).text).toBe(want.saved)
 })
 
 test("searches the layout chosen, and files the setup under the track's own folder", async ({
@@ -191,19 +203,23 @@ test("searches the layout chosen, and files the setup under the track's own fold
   await pickCar(page, "touring")
   await pickTrack(page, "tri")
   await page.locator('[data-id="layout"]').selectOption({ label: "short" })
+  await yours(page, "base.ini")
   await find(page).click()
-  const short = expected("touring", "tri/short", {}, shortLine).plan.lapTime
-  expect(short).not.toBe(expected("touring", "tri/oval").plan.lapTime)
+  const base = baseValues("touring")
+  const short = expected("touring", "tri/short", { base }, shortLine).plan.lapTime
+  expect(short).not.toBe(expected("touring", "tri/oval", { base }).plan.lapTime)
   await expect(page.locator(".lap")).toHaveText(lap(short))
-  await download(page, "base.ini")
+  await download(page)
   await expect(shown(page, "setups\\touring\\tri\\ and")).toBeVisible()
 })
 
 test("names the download as typed, once, and asks for a base before saving", async ({ page }) => {
   await search(page)
   await page.getByRole("button", { name: "Download setup" }).click()
-  await expect(shown(page, "Choose one of your setups to start from first.")).toBeVisible()
-  expect((await download(page, "base.ini", "Fast.ini")).name).toBe("Fast.ini")
+  await expect(shown(page, "Choose your setup above first.")).toBeVisible()
+  await yours(page, "base.ini")
+  await find(page).click()
+  expect((await download(page, "Fast.ini")).name).toBe("Fast.ini")
 })
 
 test("reaches nothing but its own server, through a search, a refusal and a save", async ({
@@ -218,9 +234,9 @@ test("reaches nothing but its own server, through a search, a refusal and a save
   await pickTrack(page, "ring")
   await find(page).click()
   await expect(shown(page, "LapSeer can't simulate this")).toBeVisible()
-  await search(page)
+  await search(page, "touring", "base.ini")
   await expect(page.locator(".lap")).toBeVisible()
-  await download(page, "base.ini")
+  await download(page)
   expect(seen.length).toBeGreaterThan(0)
   const own = new URL(baseURL!).origin
   expect(seen.filter((u) => !/^(blob|data):/.test(u) && new URL(u).origin !== own)).toEqual([])
@@ -358,22 +374,22 @@ test("keeps the car and its result through a failed pick", async ({ page }) => {
 test("drops the base setup and the save's note when the car changes, so neither names the wrong one", async ({
   page,
 }) => {
-  await search(page)
-  await download(page, "base.ini")
+  await search(page, "touring", "base.ini")
+  await download(page)
   await expect(shown(page, "setups\\touring\\ring\\")).toBeVisible()
   await pickCar(page, "packed")
   await find(page).click()
   await expect(page.locator(".lap")).toBeVisible()
   await expect(shown(page, "setups\\touring\\")).toHaveCount(0)
   await expect(shown(page, "base.ini")).toHaveCount(0)
+  await expect(shown(page, "faster than the car's own setup")).toBeVisible()
   await page.getByRole("button", { name: "Download setup" }).click()
-  await expect(shown(page, "Choose one of your setups to start from first.")).toBeVisible()
+  await expect(shown(page, "Choose your setup above first.")).toBeVisible()
 })
 
 test("downloads nothing for a result that changed while the base was read", async ({ page }) => {
-  await search(page)
+  await search(page, "touring", "base.ini")
   await expect(page.locator(".lap")).toBeVisible()
-  await page.getByLabel("One of your setups for this car").setInputFiles(at.setup("base.ini"))
   await setProbe(page, { textDelay: 3000 })
   let downloads = 0
   page.on("download", () => downloads++)

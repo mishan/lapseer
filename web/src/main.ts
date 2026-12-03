@@ -7,7 +7,7 @@
  */
 
 import { parseIni } from "ac-cardata/core"
-import { fileValues, mergeSetup } from "../../src/plan.js"
+import { fileValues, mergeSetup, readSetup } from "../../src/plan.js"
 import type { CarData, Explaining, Job, Reply } from "./engine.js"
 // Inlined, so the worker runs from a blob: URL and inherits the page's CSP:
 // a worker loaded from its own file takes the CSP of that file's response,
@@ -33,7 +33,11 @@ let car: CarPick | undefined
 let tracks: TrackPick[] = []
 let track: TrackPick | undefined
 let worker: Worker | undefined
-const notes = { car: "", track: "", save: "" }
+const notes = { car: "", track: "", save: "", yours: "" }
+/** One of the driver's setups being read, which the search must wait for. */
+let reading = false
+/** The setup to save over, chosen where telemetrist can't hand one over to compare with. */
+let over: string | undefined
 // The save form's choices, kept across renders.
 const save: { base?: File; name: string } = { name: "lapseer" }
 
@@ -47,7 +51,6 @@ let saving:
       key: string
       setups: string[]
       ranges: boolean
-      base?: string
       error?: string
     }
   | undefined
@@ -77,7 +80,7 @@ function dispatch(event: Act) {
       run.kind === "running"
         ? "Searching."
         : run.kind === "found"
-          ? `Lap time ${lap(run.plan.lapTime)}. ${gainText(run.plan)}.`
+          ? `Lap time ${lap(run.plan.lapTime)}. ${gainText(run.plan, run.inputs.yours)}.`
           : run.kind === "failed"
             ? failure(run)
             : ""
@@ -350,11 +353,12 @@ function raceSection() {
 }
 
 function runSection() {
-  const ready = state.car !== undefined && state.track !== undefined
+  const ready = state.car !== undefined && state.track !== undefined && !reading
   const run = state.run
   return h(
     "section",
     {},
+    yoursChoice(),
     h(
       "div",
       { class: "row" },
@@ -381,9 +385,9 @@ function runSection() {
             ),
           ]),
     ),
-    !ready && h("p", { class: "hint" }, "Choose a car and a track first."),
+    !ready && !reading && h("p", { class: "hint" }, "Choose a car and a track first."),
     run.kind === "failed" && h("p", { class: "error" }, failure(run)),
-    run.kind === "found" && results(run.plan, run.inputs.car, run.inputs.track),
+    run.kind === "found" && results(run.plan, run.inputs.car, run.inputs.track, run.inputs.yours),
     run.kind === "found" &&
       (run.explained
         ? whyCharts(run.explained.curves, run.explained.gap, TIE)
@@ -397,6 +401,7 @@ function results(
   plan: Extract<State["run"], { kind: "found" }>["plan"],
   carName: string,
   trackLabel: string,
+  yours: string | undefined,
 ) {
   const gain = plan.baselineLapTime - plan.lapTime
   return h(
@@ -407,7 +412,7 @@ function results(
       {},
       h("span", { class: "lap" }, lap(plan.lapTime)),
       " ",
-      gain > 0.0005 ? h("span", { class: "gain" }, gainText(plan)) : gainText(plan),
+      gain > 0.0005 ? h("span", { class: "gain" }, gainText(plan, yours)) : gainText(plan, yours),
     ),
     h(
       "table",
@@ -462,8 +467,14 @@ function results(
       h("ul", {}, ...plan.assumptions.map((a) => h("li", {}, a))),
     ),
     telemetrist()
-      ? telemetristSave(plan, carName, trackLabel)
-      : downloadSection(plan, carName, trackLabel),
+      ? telemetristSave(plan, carName, trackLabel, yours)
+      : downloadSection(
+          plan,
+          carName,
+          trackLabel,
+          "A setup file has to list every setting, so LapSeer writes these over your setup, chosen above: the game keeps whatever was loaded for any setting a file leaves out.",
+          false,
+        ),
   )
 }
 
@@ -472,7 +483,9 @@ function downloadSection(
   plan: Extract<State["run"], { kind: "found" }>["plan"],
   carName: string,
   trackLabel: string,
-  intro = "A setup file has to list every setting, so LapSeer writes these over one of your own: the game keeps whatever was loaded for any setting a file leaves out. No setup for this car yet? Save any, even the default, in the garage once.",
+  intro: string,
+  /** A picker here, where the setup chosen above is telemetrist's and can't be downloaded over. */
+  here = true,
 ) {
   const download = async () => {
     const { base } = save
@@ -480,7 +493,10 @@ function downloadSection(
     const from = state.run
     const stale = () => state.run !== from
     const name = save.name.replace(/\.ini$/i, "") || "lapseer"
-    if (!base) notes.save = "Choose one of your setups to start from first."
+    if (!base)
+      notes.save = here
+        ? "Choose one of your setups to start from first."
+        : "Choose your setup above first. No setup for this car yet? Save any, even the default, in the garage once."
     else
       try {
         const text = await base.text()
@@ -525,13 +541,14 @@ function downloadSection(
     h(
       "div",
       { class: "row" },
-      h(
-        "label",
-        {},
-        "Start from",
-        baseInput,
-        save.base && h("span", { class: "chosen" }, save.base.name),
-      ),
+      here &&
+        h(
+          "label",
+          {},
+          "Start from",
+          baseInput,
+          save.base && h("span", { class: "chosen" }, save.base.name),
+        ),
       h(
         "label",
         {},
@@ -656,6 +673,8 @@ function choose(what: "car" | "track", value: string) {
   notes[what] = ""
   // A setup file picked for another car is no base for this one.
   if (what === "car" && value !== state.car) delete save.base
+  // telemetrist lists the driver's setups by car and track: another track's list replaces it.
+  if (what === "track" && value !== state.track && state.yours) dispatch({ kind: "yours" })
   saving = undefined
   dispatch({ kind: what, name: value })
   void lookUpSaving()
@@ -672,13 +691,13 @@ async function lookUpSaving() {
   const [folder] = split(state.track)
   const key = `${car}|${folder}`
   const current = () => state.car === car && split(state.track ?? "")[0] === folder
+  const fresh = saving?.key !== key
   try {
     const [setups, ranges] = await Promise.all([tel.setups(car, folder), tel.hasRanges(car)])
     if (!current()) return
-    // Read as it stands now, not as it stood when this lookup began: the driver
-    // may have chosen another base meanwhile.
-    const chosen = saving?.key === key ? saving.base : undefined
-    saving = { key, setups, ranges, ...(chosen && setups.includes(chosen) ? { base: chosen } : {}) }
+    saving = { key, setups, ranges }
+    // First listed for this car and track: compare with the setup saved last, likeliest the one raced.
+    if (fresh && !state.yours && setups[0] !== undefined && canRead()) void chooseYours(setups[0])
   } catch (e) {
     if (!current()) return
     saving = { key, setups: [], ranges: false, error: (e as Error).message }
@@ -691,6 +710,7 @@ function telemetristSave(
   plan: Extract<State["run"], { kind: "found" }>["plan"],
   carName: string,
   trackLabel: string,
+  yours: string | undefined,
 ) {
   const [folder] = split(trackLabel)
   const info = saving?.key === `${carName}|${folder}` ? saving : undefined
@@ -734,7 +754,9 @@ function telemetristSave(
         "You have no setup for this car at this track yet, and a setup file has to list every setting. Save any, even the default, in the garage once, then check again. Or download it now, over a setup you pick:",
       ),
     )
-  const base = info.base ?? info.setups[0]!
+  // Over the setup it was compared with; with none, the one saved last.
+  const base =
+    [yours, over].find((n) => n !== undefined && info.setups.includes(n)) ?? info.setups[0]!
   const write = async () => {
     // One save at a time: a second would only meet the first's file as a name
     // taken. The button is disabled too, but a click already on its way, or one
@@ -781,30 +803,11 @@ function telemetristSave(
     h(
       "p",
       { class: "hint" },
-      "LapSeer writes these over one of your setups, since the game keeps whatever was loaded for any setting a file leaves out, and saves it where Assetto Corsa finds it.",
+      `LapSeer writes these over ${base}, since the game keeps whatever was loaded for any setting a file leaves out, and saves it where Assetto Corsa finds it.`,
     ),
     h(
       "div",
       { class: "row" },
-      h(
-        "label",
-        {},
-        "Start from",
-        h(
-          "select",
-          {
-            "data-id": "base",
-            onchange: (e) => {
-              info.base = (e.target as HTMLSelectElement).value
-              notes.save = ""
-              render()
-            },
-          },
-          ...info.setups.map((n) =>
-            h("option", { value: n, ...(n === base ? { selected: true } : {}) }, n),
-          ),
-        ),
-      ),
       h(
         "label",
         {},
@@ -912,11 +915,153 @@ function prefill() {
   void lookUpSaving()
 }
 
-function gainText(plan: { baselineLapTime: number; lapTime: number }) {
+function gainText(plan: { baselineLapTime: number; lapTime: number }, yours?: string) {
   const gain = plan.baselineLapTime - plan.lapTime
-  return gain > 0.0005
-    ? `${gain.toFixed(3)} s faster than the car's own setup`
-    : "the same as the car's own setup"
+  const against = yours === undefined ? "the car's own setup" : `your setup ${yours}`
+  return gain > 0.0005 ? `${gain.toFixed(3)} s faster than ${against}` : `the same as ${against}`
+}
+
+/** Whether telemetrist hands over a saved setup's text, which comparing with it needs. */
+const canRead = () => source.kind === "telemetrist" && source.hello.features.includes("setup")
+
+/** Compares with one of the driver's setups telemetrist lists, once it's read; none for the car's default. */
+async function chooseYours(name: string) {
+  notes.yours = ""
+  if (!name || !tel || state.car === undefined || state.track === undefined) {
+    if (state.yours) dispatch({ kind: "yours" })
+    return
+  }
+  const car = state.car
+  const [folder] = split(state.track)
+  const current = () => state.car === car && split(state.track ?? "")[0] === folder
+  reading = true
+  render()
+  try {
+    const values = readSetup(await tel.setup(car, folder, name))
+    if (!current()) return
+    dispatch({ kind: "yours", yours: { name, values } })
+  } catch (e) {
+    if (!current()) return
+    notes.yours = `telemetrist couldn't hand over ${name}: ${(e as Error).message}. Comparing with the car's own setup.`
+    if (state.yours) dispatch({ kind: "yours" })
+  } finally {
+    reading = false
+    render()
+  }
+}
+
+/** Picks a setup file of the driver's: compared with, and saved over. */
+async function pickYours(file: File | undefined) {
+  notes.yours = ""
+  notes.save = ""
+  if (!file) {
+    delete save.base
+    return dispatch({ kind: "yours" })
+  }
+  const car = state.car
+  reading = true
+  render()
+  try {
+    const text = await file.text()
+    if (state.car !== car) return
+    const model = parseIni(text).get("CAR")?.get("MODEL")
+    if (model !== undefined && car !== undefined && model.toLowerCase() !== car.toLowerCase())
+      throw new Error(`it's a setup for ${model}, not ${car}`)
+    save.base = file
+    dispatch({
+      kind: "yours",
+      yours: { name: file.name.replace(/\.ini$/i, ""), values: readSetup(text) },
+    })
+  } catch (e) {
+    delete save.base
+    notes.yours = `That setup can't be used: ${(e as Error).message}.`
+    if (state.yours) dispatch({ kind: "yours" })
+  } finally {
+    reading = false
+    render()
+  }
+}
+
+/** The driver's setup, to compare with and save over: one of telemetrist's, or a file they pick. */
+function yoursChoice() {
+  if (state.car === undefined) return undefined
+  const hint = notes.yours && h("p", { class: "error", role: "alert" }, notes.yours)
+  const status = reading && h("p", { class: "hint", role: "status" }, "Reading your setup…")
+  if (!telemetrist())
+    return h(
+      "div",
+      {},
+      h(
+        "label",
+        {},
+        "Your setup",
+        h("input", {
+          type: "file",
+          accept: ".ini",
+          "aria-label": "One of your setups for this car",
+          "data-id": "yours",
+          onchange: (e) => void pickYours((e.target as HTMLInputElement).files?.[0]),
+        }),
+        save.base && h("span", { class: "chosen" }, save.base.name),
+      ),
+      h(
+        "p",
+        { class: "hint" },
+        "Optional, and needed to save: LapSeer compares with it and keeps to it where a change gains nothing, then writes over it.",
+      ),
+      status,
+      hint,
+    )
+  const [folder] = split(state.track ?? "")
+  const info = saving?.key === `${state.car}|${folder}` ? saving : undefined
+  if (!info || info.setups.length === 0) return hint || undefined
+  if (!canRead())
+    return h(
+      "label",
+      {},
+      "Save over",
+      h(
+        "select",
+        {
+          "data-id": "over",
+          onchange: (e) => {
+            over = (e.target as HTMLSelectElement).value
+            notes.save = ""
+            render()
+          },
+        },
+        ...info.setups.map((n) =>
+          h("option", { value: n, ...(n === over ? { selected: true } : {}) }, n),
+        ),
+      ),
+    )
+  return h(
+    "div",
+    {},
+    h(
+      "label",
+      {},
+      "Your setup",
+      h(
+        "select",
+        {
+          "data-id": "yours",
+          ...(reading ? { disabled: true } : {}),
+          onchange: (e) => void chooseYours((e.target as HTMLSelectElement).value),
+        },
+        h(
+          "option",
+          { value: "", ...(state.yours ? {} : { selected: true }) },
+          "None: the car's default",
+        ),
+        ...info.setups.map((n) =>
+          h("option", { value: n, ...(n === state.yours?.name ? { selected: true } : {}) }, n),
+        ),
+      ),
+    ),
+    status,
+    hint,
+  )
 }
 
 function failure(run: Extract<State["run"], { kind: "failed" }>) {

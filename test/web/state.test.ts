@@ -64,32 +64,38 @@ describe("the page's state", () => {
             ? { kind: "car", name: pick(["volvo", "civic"]) }
             : roll < 0.3
               ? { kind: "track", name: pick(["daytona", "laguna"]) }
-              : roll < 0.4
+              : roll < 0.35
                 ? { kind: "options", options: pick([{}, { raceLaps: 10 }]) }
-                : roll < 0.55
-                  ? { kind: "start" }
-                  : roll < 0.6
-                    ? { kind: "cancel" }
-                    : roll < 0.7
-                      ? {
-                          kind: "explained",
-                          job: pick([...started.keys(), s.job, s.job + 1]),
-                          explained: { curves: [], gap: [{ s: 0, seconds: r() }] },
-                        }
-                      : (() => {
-                          // A reply to any job ever started, late or not.
-                          const job = pick([...started.keys(), s.job, s.job + 1])
-                          const inputs = started.get(job) ?? { car: "x", track: "y", options: {} }
-                          return {
-                            kind: "reply" as const,
-                            job,
-                            inputs,
-                            result:
-                              r() < 0.7
-                                ? { ok: true as const, plan: plan(r()) }
-                                : { ok: false as const, refused: r() < 0.5, message: "no" },
+                : roll < 0.4
+                  ? pick<Event>([
+                      { kind: "yours" },
+                      { kind: "yours", yours: { name: "mine", values: { FRONT_BIAS: 70 } } },
+                      { kind: "yours", yours: { name: "other", values: { FRONT_BIAS: 75 } } },
+                    ])
+                  : roll < 0.55
+                    ? { kind: "start" }
+                    : roll < 0.6
+                      ? { kind: "cancel" }
+                      : roll < 0.7
+                        ? {
+                            kind: "explained",
+                            job: pick([...started.keys(), s.job, s.job + 1]),
+                            explained: { curves: [], gap: [{ s: 0, seconds: r() }] },
                           }
-                        })()
+                        : (() => {
+                            // A reply to any job ever started, late or not.
+                            const job = pick([...started.keys(), s.job, s.job + 1])
+                            const inputs = started.get(job) ?? { car: "x", track: "y", options: {} }
+                            return {
+                              kind: "reply" as const,
+                              job,
+                              inputs,
+                              result:
+                                r() < 0.7
+                                  ? { ok: true as const, plan: plan(r()) }
+                                  : { ok: false as const, refused: r() < 0.5, message: "no" },
+                            }
+                          })()
         const before = s
         const out = update(s, event)
         s = out.state
@@ -109,6 +115,9 @@ describe("the page's state", () => {
           ((s.run.kind !== "running" && event.kind !== "reply") || replaced)
         )
           expect(out.effects[0]).toEqual({ kind: "stop" })
+        if (event.kind === "yours") expect(s.yours).toEqual(event.yours)
+        // A setup is one car's: choosing another car forgets it.
+        if (event.kind === "car" && event.name !== before.car) expect(s.yours).toBeUndefined()
         // An explanation joins only the result of the job it came from.
         if (s.run.kind !== "found") expect(s.run).not.toHaveProperty("explained")
         if (
@@ -123,6 +132,9 @@ describe("the page's state", () => {
             expect(event).toMatchObject({ kind: "reply", job: s.run.job })
           expect(s.run.job).toBe(s.job)
           expect(s.run.inputs).toEqual(current(s))
+          // Searched against the driver's setup chosen, by its values.
+          expect(s.run.inputs.options.base).toEqual(s.yours?.values)
+          expect(s.run.inputs.yours).toBe(s.yours?.name)
           expect(s.run.inputs).toEqual(started.get(s.run.job))
           if (s.run.kind === "found") found++
         }
