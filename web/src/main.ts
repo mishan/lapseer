@@ -1,8 +1,9 @@
 /**
- * The page: the driver picks a car folder and a track folder, LapSeer searches
- * in a background worker, and the setup it finds downloads over one of the
- * driver's own. All the state lives in state.ts; this only turns what happens
- * into its events and carries out what it asks.
+ * The page. Served by telemetrist, it lists the installed cars and tracks and
+ * saves through telemetrist; anywhere else, the driver picks a car folder and
+ * a track folder and downloads the setup. Either way LapSeer searches in a
+ * background worker. The run's state lives in state.ts; this turns what
+ * happens into its events and carries out what it asks.
  */
 
 import { parseIni } from "ac-cardata/core"
@@ -16,6 +17,14 @@ import { type CarPick, type Picked, pickCar, pickTrack, type TrackPick } from ".
 import { type Unit, withLength } from "./race.js"
 import { lap, rows } from "./show.js"
 import { type Effect, type Event as Act, initial, type State, update } from "./state.js"
+import {
+  type CarEntry,
+  type Client,
+  client,
+  detect,
+  type Found,
+  type TrackEntry,
+} from "./telemetrist.js"
 
 let state: State = initial
 let car: CarPick | undefined
@@ -25,6 +34,14 @@ let worker: Worker | undefined
 const notes = { car: "", track: "", save: "" }
 // The save form's choices, kept across renders.
 const save: { base?: File; name: string } = { name: "lapseer" }
+
+/** Who serves the page, once known: telemetrist, or none, and the driver picks folders. */
+let source: Found | { kind: "detecting" } = { kind: "detecting" }
+let tel: Client | undefined
+let catalog: { cars: CarEntry[]; tracks: TrackEntry[] } | undefined
+/** The driver's setups for the chosen car and track, and whether telemetrist can save them. */
+let saving: { key: string; setups: string[]; ranges: boolean; base?: string } | undefined
+const telemetrist = () => source.kind === "telemetrist" && tel !== undefined
 
 const app = document.getElementById("app")!
 // Outside what render() replaces, so screen readers hear each change once.
@@ -56,10 +73,22 @@ async function act(effect: Effect) {
     worker = undefined
     return
   }
-  const picked = { car, track }
-  if (!picked.car || !picked.track) return
   let data: CarData
   let line: Uint8Array
+  if (tel && source.kind === "telemetrist") {
+    const [folder, layout] = split(effect.inputs.track)
+    try {
+      ;[data, line] = await Promise.all([tel.car(effect.inputs.car), tel.line(folder, layout)])
+    } catch (e) {
+      dispatch(
+        failed(effect, `telemetrist couldn't hand over the car or track: ${(e as Error).message}`),
+      )
+      return
+    }
+    return run(effect, data, line)
+  }
+  const picked = { car, track }
+  if (!picked.car || !picked.track) return
   try {
     data =
       "acd" in picked.car
@@ -85,6 +114,10 @@ async function act(effect: Effect) {
     )
     return
   }
+  return run(effect, data, line)
+}
+
+function run(effect: Extract<Effect, { kind: "start" }>, data: CarData, line: Uint8Array) {
   // The job may have been cancelled or replaced while the files were read.
   if (state.run.kind !== "running" || state.run.job !== effect.job) return
   worker?.terminate()
@@ -224,7 +257,13 @@ function trackSection() {
   )
 }
 
-const trackName = (t: TrackPick) => (t.layout ? `${t.folder}/${t.layout}` : t.folder)
+const trackName = (t: { folder: string; layout?: string | undefined }) =>
+  t.layout ? `${t.folder}/${t.layout}` : t.folder
+/** A track's name as the run knows it, back into its folder and layout. */
+const split = (name: string): [string, string | undefined] => {
+  const [folder, layout] = name.split("/")
+  return [folder!, layout]
+}
 
 function raceSection() {
   const o = state.options
@@ -335,49 +374,6 @@ function results(
   trackLabel: string,
 ) {
   const gain = plan.baselineLapTime - plan.lapTime
-  const download = async () => {
-    const { base } = save
-    // A result changed while the base was read is no longer the one to save.
-    const from = state.run
-    const stale = () => state.run !== from
-    const name = save.name.replace(/\.ini$/i, "") || "lapseer"
-    if (!base) notes.save = "Choose one of your setups to start from first."
-    else
-      try {
-        const text = await base.text()
-        if (stale()) return
-        const model = parseIni(text).get("CAR")?.get("MODEL")
-        if (model !== undefined && model.toLowerCase() !== carName.toLowerCase())
-          throw new Error(`it's a setup for ${model}, not ${carName}`)
-        const merged = mergeSetup(text, fileValues(plan))
-        const url = URL.createObjectURL(new Blob([merged], { type: "text/plain" }))
-        const a = h("a", { href: url, download: `${name}.ini` })
-        document.body.append(a)
-        a.click()
-        a.remove()
-        // Revoked at once, some browsers drop the download it started.
-        setTimeout(() => URL.revokeObjectURL(url), 60_000)
-        notes.save = `Saved ${name}.ini. Put it in Documents\\Assetto Corsa\\setups\\${carName}\\${trackLabel.split("/")[0]}\\ and load it in the garage.`
-      } catch (e) {
-        if (stale()) return
-        notes.save = `That setup can't be written over: ${(e as Error).message}.`
-      }
-    live.textContent = notes.save
-    render()
-  }
-  const baseInput = h("input", {
-    type: "file",
-    accept: ".ini",
-    "aria-label": "One of your setups for this car",
-    "data-id": "base",
-    onchange: (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0]
-      if (file) save.base = file
-      else delete save.base
-      notes.save = ""
-      render()
-    },
-  })
   return h(
     "div",
     {},
@@ -428,51 +424,383 @@ function results(
       h("summary", {}, "What this assumes"),
       h("ul", {}, ...plan.assumptions.map((a) => h("li", {}, a))),
     ),
-    h(
-      "section",
-      {},
-      h("h2", {}, "4. Save it"),
-      h(
-        "p",
-        { class: "hint" },
-        "A setup file has to list every setting, so LapSeer writes these over one of your own: the game keeps whatever was loaded for any setting a file leaves out. No setup for this car yet? Save any, even the default, in the garage once.",
-      ),
-      h(
-        "div",
-        { class: "row" },
-        h(
-          "label",
-          {},
-          "Start from",
-          baseInput,
-          save.base && h("span", { class: "chosen" }, save.base.name),
-        ),
-        h(
-          "label",
-          {},
-          "Name",
-          h("input", {
-            type: "text",
-            "data-id": "name",
-            value: save.name,
-            oninput: (e) => (save.name = (e.target as HTMLInputElement).value.trim() || "lapseer"),
-          }),
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "primary",
-            "data-id": "download",
-            onclick: () => void download(),
-          },
-          "Download setup",
-        ),
-      ),
-      notes.save &&
-        h("p", { class: notes.save.startsWith("Saved") ? "hint" : "error" }, notes.save),
-    ),
+    telemetrist()
+      ? telemetristSave(plan, carName, trackLabel)
+      : downloadSection(plan, carName, trackLabel),
   )
+}
+
+/** Saving as a download, written over a setup file the driver picks. */
+function downloadSection(
+  plan: Extract<State["run"], { kind: "found" }>["plan"],
+  carName: string,
+  trackLabel: string,
+  intro = "A setup file has to list every setting, so LapSeer writes these over one of your own: the game keeps whatever was loaded for any setting a file leaves out. No setup for this car yet? Save any, even the default, in the garage once.",
+) {
+  const download = async () => {
+    const { base } = save
+    // A result changed while the base was read is no longer the one to save.
+    const from = state.run
+    const stale = () => state.run !== from
+    const name = save.name.replace(/\.ini$/i, "") || "lapseer"
+    if (!base) notes.save = "Choose one of your setups to start from first."
+    else
+      try {
+        const text = await base.text()
+        if (stale()) return
+        const model = parseIni(text).get("CAR")?.get("MODEL")
+        if (model !== undefined && model.toLowerCase() !== carName.toLowerCase())
+          throw new Error(`it's a setup for ${model}, not ${carName}`)
+        const merged = mergeSetup(text, fileValues(plan))
+        const url = URL.createObjectURL(new Blob([merged], { type: "text/plain" }))
+        const a = h("a", { href: url, download: `${name}.ini` })
+        document.body.append(a)
+        a.click()
+        a.remove()
+        // Revoked at once, some browsers drop the download it started.
+        setTimeout(() => URL.revokeObjectURL(url), 60_000)
+        notes.save = `Saved ${name}.ini. Put it in Documents\\Assetto Corsa\\setups\\${carName}\\${trackLabel.split("/")[0]}\\ and load it in the garage.`
+      } catch (e) {
+        if (stale()) return
+        notes.save = `That setup can't be written over: ${(e as Error).message}.`
+      }
+    live.textContent = notes.save
+    render()
+  }
+  const baseInput = h("input", {
+    type: "file",
+    accept: ".ini",
+    "aria-label": "One of your setups for this car",
+    "data-id": "base",
+    onchange: (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0]
+      if (file) save.base = file
+      else delete save.base
+      notes.save = ""
+      render()
+    },
+  })
+  return h(
+    "section",
+    {},
+    h("h2", {}, "4. Save it"),
+    h("p", { class: "hint" }, intro),
+    h(
+      "div",
+      { class: "row" },
+      h(
+        "label",
+        {},
+        "Start from",
+        baseInput,
+        save.base && h("span", { class: "chosen" }, save.base.name),
+      ),
+      h(
+        "label",
+        {},
+        "Name",
+        h("input", {
+          type: "text",
+          "data-id": "name",
+          value: save.name,
+          oninput: (e) => (save.name = (e.target as HTMLInputElement).value.trim() || "lapseer"),
+        }),
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "primary",
+          "data-id": "download",
+          onclick: () => void download(),
+        },
+        "Download setup",
+      ),
+    ),
+    notes.save && h("p", { class: notes.save.startsWith("Saved") ? "hint" : "error" }, notes.save),
+  )
+}
+
+/** telemetrist's installed cars, to choose from. */
+function telemetristCar() {
+  const cars = (catalog?.cars ?? []).filter((c) => c.hasData).sort(byName)
+  return h(
+    "section",
+    {},
+    h("h2", {}, "1. Car"),
+    h(
+      "select",
+      {
+        "aria-label": "Car",
+        "data-id": "car",
+        onchange: (e) => choose("car", (e.target as HTMLSelectElement).value),
+      },
+      h(
+        "option",
+        { value: "", ...(state.car === undefined ? { selected: true } : {}) },
+        "Choose a car",
+      ),
+      ...cars.map((c) =>
+        h(
+          "option",
+          { value: c.folder, ...(c.folder === state.car ? { selected: true } : {}) },
+          c.name || c.folder,
+        ),
+      ),
+    ),
+    notes.car && h("p", { class: "error", role: "alert" }, notes.car),
+  )
+}
+
+/** Every layout telemetrist has a racing line for, by the track's name and the layout's. */
+function layouts() {
+  const out: { value: string; label: string }[] = []
+  for (const t of [...(catalog?.tracks ?? [])].sort(byName)) {
+    const name = t.name || t.folder
+    if (t.hasLine) out.push({ value: t.folder, label: name })
+    for (const l of t.layouts)
+      if (l.hasLine)
+        out.push({
+          value: trackName({ folder: t.folder, layout: l.layout }),
+          label: `${name}: ${l.name || l.layout}`,
+        })
+  }
+  return out
+}
+
+function telemetristTrack() {
+  return h(
+    "section",
+    {},
+    h("h2", {}, "2. Track"),
+    h(
+      "select",
+      {
+        "aria-label": "Track",
+        "data-id": "track",
+        onchange: (e) => choose("track", (e.target as HTMLSelectElement).value),
+      },
+      h(
+        "option",
+        { value: "", ...(state.track === undefined ? { selected: true } : {}) },
+        "Choose a track",
+      ),
+      ...layouts().map((t) =>
+        h(
+          "option",
+          { value: t.value, ...(t.value === state.track ? { selected: true } : {}) },
+          t.label,
+        ),
+      ),
+    ),
+    notes.track && h("p", { class: "error", role: "alert" }, notes.track),
+  )
+}
+
+const byName = (a: { name: string; folder: string }, b: { name: string; folder: string }) =>
+  (a.name || a.folder).localeCompare(b.name || b.folder)
+
+function choose(what: "car" | "track", value: string) {
+  if (!value) return
+  notes[what] = ""
+  saving = undefined
+  dispatch({ kind: what, name: value })
+  void lookUpSaving()
+}
+
+/** The driver's setups for the chosen car at the chosen track, and whether telemetrist can save one. */
+async function lookUpSaving() {
+  if (!tel || state.car === undefined || state.track === undefined) return
+  const car = state.car
+  const [folder] = split(state.track)
+  const key = `${car}|${folder}`
+  try {
+    const [setups, ranges] = await Promise.all([tel.setups(car, folder), tel.hasRanges(car)])
+    if (state.car !== car || split(state.track ?? "")[0] !== folder) return
+    saving = { key, setups, ranges }
+  } catch (e) {
+    notes.save = `telemetrist couldn't list your setups: ${(e as Error).message}`
+  }
+  render()
+}
+
+/** Saving through telemetrist, over one of the driver's setups it lists. */
+function telemetristSave(
+  plan: Extract<State["run"], { kind: "found" }>["plan"],
+  carName: string,
+  trackLabel: string,
+) {
+  const [folder] = split(trackLabel)
+  const info = saving?.key === `${carName}|${folder}` ? saving : undefined
+  const heading = h("h2", {}, "4. Save it")
+  if (!info)
+    return h("section", {}, heading, h("p", { class: "hint" }, "Looking up your setups for it…"))
+  if (!info.ranges)
+    return downloadSection(
+      plan,
+      carName,
+      trackLabel,
+      "telemetrist doesn't know this car's setup ranges yet, and won't write a setup it can't check: drive the car once in Assetto Corsa with telemetrist running, then save it here. Or download it now, over one of your setups:",
+    )
+  if (info.setups.length === 0)
+    return downloadSection(
+      plan,
+      carName,
+      trackLabel,
+      "You have no setup for this car at this track yet, and a setup file has to list every setting. Save any, even the default, in the garage once, then save it here. Or download it now, over a setup you pick:",
+    )
+  const base = info.base ?? info.setups[0]!
+  const write = async () => {
+    // A result changed while saving is no longer the one saved.
+    const from = state.run
+    const name = save.name.replace(/\.ini$/i, "") || "lapseer"
+    const saved = await tel!.save({
+      car: carName,
+      track: folder,
+      name,
+      base,
+      values: fileValues(plan),
+    })
+    if (state.run !== from) return
+    notes.save =
+      saved.kind === "saved"
+        ? [
+            `Saved ${name}${saved.report.path ? `, as ${saved.report.path}` : ""}. Load it in the garage.`,
+            ...Object.entries(saved.report.clamped ?? {}).map(
+              ([k, v]) => `${k} was kept to the car's range: ${v.written}, not ${v.requested}.`,
+            ),
+            ...(saved.report.unknown_sections ?? []).map(
+              (k) => `The car has no ${k}, so it wasn't written.`,
+            ),
+          ].join(" ")
+        : saved.kind === "taken"
+          ? `A setup named ${name} already exists for this car and track. Choose another name.`
+          : saved.kind === "refused"
+            ? `telemetrist didn't save it: ${saved.message}`
+            : `telemetrist didn't answer, so it may or may not have saved ${name}. Check Documents\\Assetto Corsa\\setups\\${carName}\\${folder}\\ before saving again.`
+    live.textContent = notes.save
+    if (saved.kind === "saved") void lookUpSaving()
+    render()
+  }
+  return h(
+    "section",
+    {},
+    heading,
+    h(
+      "p",
+      { class: "hint" },
+      "LapSeer writes these over one of your setups, since the game keeps whatever was loaded for any setting a file leaves out, and saves it where Assetto Corsa finds it.",
+    ),
+    h(
+      "div",
+      { class: "row" },
+      h(
+        "label",
+        {},
+        "Start from",
+        h(
+          "select",
+          {
+            "data-id": "base",
+            onchange: (e) => {
+              if (saving) saving.base = (e.target as HTMLSelectElement).value
+              notes.save = ""
+              render()
+            },
+          },
+          ...info.setups.map((n) =>
+            h("option", { value: n, ...(n === base ? { selected: true } : {}) }, n),
+          ),
+        ),
+      ),
+      h(
+        "label",
+        {},
+        "Name",
+        h("input", {
+          type: "text",
+          "data-id": "name",
+          value: save.name,
+          oninput: (e) => (save.name = (e.target as HTMLInputElement).value.trim() || "lapseer"),
+        }),
+      ),
+      h(
+        "button",
+        { type: "button", class: "primary", "data-id": "save", onclick: () => void write() },
+        "Save to Assetto Corsa",
+      ),
+    ),
+    notes.save && h("p", { class: notes.save.startsWith("Saved") ? "hint" : "error" }, notes.save),
+  )
+}
+
+/** Before the page can be used: finding telemetrist, or why it can't. */
+function statusSection() {
+  const retry = h(
+    "button",
+    { type: "button", "data-id": "retry", onclick: () => void start() },
+    "Try again",
+  )
+  const say = (text: string, again = true) =>
+    h("section", {}, h("p", { role: "status" }, text), again && retry)
+  switch (source.kind) {
+    case "notAnswering":
+      return say("telemetrist isn't answering. Check it's running, then try again.")
+    case "needsUpdate":
+      return say(
+        "This version of LapSeer needs a newer telemetrist. Update telemetrist, then reload this page.",
+        false,
+      )
+    case "noAc":
+      return say(
+        "telemetrist can't find Assetto Corsa. Set its Assetto Corsa folder, then try again.",
+      )
+    default:
+      return say("Looking for telemetrist…", false)
+  }
+}
+
+/** Finds who serves the page and, from telemetrist, what's installed; then any car and track the link names. */
+async function start() {
+  source = { kind: "detecting" }
+  render()
+  const get = (url: string, init?: RequestInit) => fetch(url, init)
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
+  const found = await detect(get, loopback)
+  if (found.kind === "telemetrist") {
+    tel = client(get)
+    try {
+      catalog = { cars: await tel.cars(), tracks: await tel.tracks() }
+    } catch {
+      source = { kind: "notAnswering" }
+      render()
+      return
+    }
+  }
+  source = found
+  if (found.kind === "telemetrist") prefill()
+  render()
+}
+
+/** The car and track a link from telemetrist names, when they're installed. */
+function prefill() {
+  const q = new URLSearchParams(location.search)
+  const carParam = q.get("car")
+  const trackParam = q.get("track")
+  if (carParam) {
+    if (catalog?.cars.some((c) => c.folder === carParam && c.hasData))
+      dispatch({ kind: "car", name: carParam })
+    else
+      notes.car = `The link names the car ${carParam}, which telemetrist doesn't have installed. Choose one here.`
+  }
+  if (trackParam) {
+    const layout = q.get("layout")
+    const value = trackName({ folder: trackParam, layout: layout ?? undefined })
+    if (layouts().some((t) => t.value === value)) dispatch({ kind: "track", name: value })
+    else
+      notes.track = `The link names the track ${value}, which telemetrist has no racing line for. Choose one here.`
+  }
+  void lookUpSaving()
 }
 
 function gainText(plan: { baselineLapTime: number; lapTime: number }) {
@@ -490,7 +818,14 @@ const header = app.querySelector("header")!
 /** The whole page again, with focus kept on the control that had it. */
 function render() {
   const focused = (document.activeElement as HTMLElement | null)?.dataset.id
-  app.replaceChildren(header, carSection(), trackSection(), raceSection(), runSection())
+  app.replaceChildren(
+    header,
+    ...(source.kind === "picked"
+      ? [carSection(), trackSection(), raceSection(), runSection()]
+      : source.kind === "telemetrist"
+        ? [telemetristCar(), telemetristTrack(), raceSection(), runSection()]
+        : [statusSection()]),
+  )
   if (focused) app.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`)?.focus()
 }
-render()
+void start()

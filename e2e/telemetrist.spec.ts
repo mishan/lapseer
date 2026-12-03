@@ -1,0 +1,293 @@
+import { readFileSync } from "node:fs"
+import { expect, type Page, type Route, test } from "@playwright/test"
+
+import { fileValues } from "../src/plan.js"
+import { lap } from "../web/src/show.js"
+import { expected, files, line, shortLine } from "./fixtures.js"
+import { pack } from "../test/support/acd.js"
+
+/**
+ * A stand-in telemetrist: its /lapseer/v1/ answers, from the same cars and
+ * lines as the picked-folder tests, as its interface describes them. Each
+ * test changes what it knows, and reads back what the page asked it to save.
+ */
+interface Fake {
+  hello: number | Record<string, unknown>
+  ranges: boolean
+  setups: string[]
+  save: number | Record<string, unknown> | "silent"
+  posts: Record<string, unknown>[]
+  asked: string[]
+}
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64")
+const filesOf = (m: Map<string, Uint8Array>) =>
+  Object.fromEntries([...m].map(([k, v]) => [k, b64(v)]))
+const CARS: Record<string, Record<string, string>> = {
+  touring: filesOf(files),
+  packed: { "data.acd": b64(pack("packed", files)) },
+}
+const LINES: Record<string, Uint8Array> = { ring: line, "tri/oval": line, "tri/short": shortLine }
+
+async function telemetrist(page: Page, change: Partial<Fake> = {}) {
+  const fake: Fake = {
+    hello: {
+      api: { "1": 0 },
+      features: ["cars", "tracks", "car", "line", "ranges", "setups", "save"],
+      acFound: true,
+    },
+    ranges: true,
+    setups: ["race", "quali"],
+    save: 201,
+    posts: [],
+    asked: [],
+    ...change,
+  }
+  const json = (route: Route, body: unknown, status = 200) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+  await page.route(/\/v1\//, async (route) => {
+    const path = decodeURIComponent(
+      new URL(route.request().url()).pathname.replace(/^.*\/v1\//, ""),
+    )
+    fake.asked.push(`${route.request().method()} ${path}`)
+    const [what, ...rest] = path.split("/")
+    if (what === "hello")
+      return typeof fake.hello === "number"
+        ? route.fulfill({ status: fake.hello, body: "" })
+        : json(route, fake.hello)
+    if (what === "cars")
+      return json(route, {
+        cars: [
+          { folder: "touring", name: "Touring Car", hasData: true },
+          { folder: "packed", name: "Packed Car", hasData: true },
+          { folder: "empty", name: "Empty", hasData: false },
+        ],
+      })
+    if (what === "tracks")
+      return json(route, {
+        tracks: [
+          { folder: "ring", name: "The Ring", hasLine: true, layouts: [] },
+          {
+            folder: "tri",
+            name: "Tri",
+            hasLine: false,
+            layouts: [
+              { layout: "oval", name: "Oval", hasLine: true },
+              { layout: "short", name: "Short", hasLine: true },
+              { layout: "dirt", name: "Dirt", hasLine: false },
+            ],
+          },
+        ],
+      })
+    if (what === "car") return json(route, { files: CARS[rest[0]!], from: "install" })
+    if (what === "line") return json(route, { line: b64(LINES[rest.join("/")]!) })
+    if (what === "ranges")
+      return fake.ranges ? json(route, { ranges: [] }) : json(route, { error: "none" }, 404)
+    if (what === "setups") return json(route, { setups: fake.setups })
+    if (what === "setup") {
+      fake.posts.push(route.request().postDataJSON())
+      if (fake.save === "silent") return route.abort("timedout")
+      return typeof fake.save === "number"
+        ? json(
+            route,
+            { path: `C:\\Users\\driver\\Documents\\Assetto Corsa\\setups\\x\\y\\z.ini` },
+            fake.save,
+          )
+        : json(route, fake.save, 201)
+    }
+    return route.fulfill({ status: 404, body: "" })
+  })
+  return fake
+}
+
+const shown = (page: Page, text: string) => page.locator("#app").getByText(text)
+const find = (page: Page) => page.getByRole("button", { name: /Find the setup|Search again/ })
+async function choose(page: Page, car: string, track: string) {
+  await page.getByLabel("Car").selectOption(car)
+  await page.getByLabel("Track").selectOption(track)
+}
+
+test("lists what telemetrist has, finds what the engine finds, and saves through telemetrist", async ({
+  page,
+}) => {
+  const fake = await telemetrist(page)
+  await page.goto("./")
+  await expect(page.getByLabel("Car").locator("option")).toHaveText([
+    "Choose a car",
+    "Packed Car",
+    "Touring Car",
+  ])
+  await expect(page.getByLabel("Track").locator("option")).toHaveText([
+    "Choose a track",
+    "The Ring",
+    "Tri: Oval",
+    "Tri: Short",
+  ])
+  for (const car of ["touring", "packed"]) {
+    const want = expected(car, "ring")
+    await choose(page, car, "ring")
+    await find(page).click()
+    await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
+    await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+    await expect(shown(page, "Saved lapseer, as C:\\Users\\driver")).toBeVisible()
+    expect(fake.posts.at(-1)).toEqual({
+      car,
+      track: "ring",
+      name: "lapseer",
+      base: "race",
+      values: fileValues(want.plan),
+    })
+  }
+})
+
+test("searches the layout chosen, and saves under its track's own folder", async ({ page }) => {
+  const fake = await telemetrist(page)
+  await page.goto("./")
+  await choose(page, "touring", "tri/short")
+  await find(page).click()
+  await expect(page.locator(".lap")).toHaveText(
+    lap(expected("touring", "tri/short", {}, shortLine).plan.lapTime),
+  )
+  await page.locator('[data-id="base"]').selectOption("quali")
+  await page.locator('[data-id="name"]').fill("Short.ini")
+  await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+  await expect(shown(page, "Saved Short")).toBeVisible()
+  expect(fake.posts.at(-1)).toMatchObject({ track: "tri", name: "Short", base: "quali" })
+  expect(fake.asked).toContain("GET setups/touring/tri")
+})
+
+test("starts from the car and track a link names, and says when one isn't installed", async ({
+  page,
+}) => {
+  await telemetrist(page)
+  await page.goto("./?car=touring&track=tri&layout=oval")
+  await expect(page.getByLabel("Car")).toHaveValue("touring")
+  await expect(page.getByLabel("Track")).toHaveValue("tri/oval")
+  await expect(find(page)).toBeEnabled()
+  await page.goto("./?car=gone&track=tri&layout=dirt")
+  await expect(page.getByRole("alert").first()).toContainText(
+    "names the car gone, which telemetrist doesn't have installed",
+  )
+  await expect(
+    shown(page, "names the track tri/dirt, which telemetrist has no racing line for"),
+  ).toBeVisible()
+})
+
+test.describe("says what to do when telemetrist can't save it, and offers the download", () => {
+  for (const [what, change, says] of [
+    [
+      "a car whose ranges telemetrist doesn't know",
+      { ranges: false },
+      "drive the car once in Assetto Corsa",
+    ],
+    [
+      "no setup of the driver's to start from",
+      { setups: [] },
+      "You have no setup for this car at this track yet",
+    ],
+  ] as const)
+    test(what, async ({ page }) => {
+      const fake = await telemetrist(page, change as Partial<Fake>)
+      await page.goto("./")
+      await choose(page, "touring", "ring")
+      await find(page).click()
+      await expect(shown(page, says)).toBeVisible()
+      await expect(page.getByRole("button", { name: "Save to Assetto Corsa" })).toHaveCount(0)
+      await page.getByLabel("One of your setups for this car").setInputFiles({
+        name: "base.ini",
+        mimeType: "text/plain",
+        buffer: Buffer.from("[CAR]\r\nMODEL=touring\r\n"),
+      })
+      const [saved] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("button", { name: "Download setup" }).click(),
+      ])
+      expect(readFileSync((await saved.path())!, "latin1")).toContain("[FRONT_BIAS]")
+      expect(fake.posts).toEqual([])
+    })
+})
+
+test.describe("reports what telemetrist said about a save", () => {
+  for (const [what, save, says] of [
+    ["a name already taken", 409, "A setup named lapseer already exists"],
+    [
+      "a refusal",
+      { error: "No setup ranges are known for touring." },
+      "telemetrist didn't save it: No setup ranges are known",
+    ],
+    ["no answer", "silent", "it may or may not have saved lapseer"],
+    [
+      "values it kept to the car's ranges, or couldn't write",
+      {
+        path: "x.ini",
+        clamped: { FRONT_BIAS: { requested: 90, written: 80 } },
+        unknown_sections: ["WING_1"],
+      },
+      "FRONT_BIAS was kept to the car's range: 80, not 90. The car has no WING_1",
+    ],
+  ] as const)
+    test(what, async ({ page }) => {
+      await telemetrist(page, {
+        save: typeof save === "object" && "error" in save ? 422 : (save as Fake["save"]),
+      })
+      if (typeof save === "object" && "error" in save)
+        await page.route(/\/v1\/setup$/, (r) =>
+          r.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify(save) }),
+        )
+      await page.goto("./")
+      await choose(page, "touring", "ring")
+      await find(page).click()
+      await expect(page.locator(".lap")).toBeVisible()
+      await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+      await expect(shown(page, says)).toBeVisible()
+    })
+})
+
+test.describe("says why telemetrist can't be used yet", () => {
+  for (const [what, hello, says] of [
+    [
+      "one too old for this page",
+      { api: { "2": 0 }, features: [], acFound: true },
+      "needs a newer telemetrist",
+    ],
+    [
+      "one that can't find Assetto Corsa",
+      { api: { "1": 0 }, features: [], acFound: false },
+      "can't find Assetto Corsa",
+    ],
+    ["one not answering", 500, "telemetrist isn't answering"],
+  ] as const)
+    test(what, async ({ page }) => {
+      await telemetrist(page, { hello })
+      await page.goto("./")
+      await expect(page.getByRole("status")).toContainText(says)
+      await expect(page.getByLabel("Car")).toHaveCount(0)
+    })
+
+  test("and starts once it can, on Try again", async ({ page }) => {
+    const fake = await telemetrist(page, { hello: 500 })
+    await page.goto("./")
+    await expect(page.getByRole("status")).toContainText("telemetrist isn't answering")
+    fake.hello = { api: { "1": 0 }, features: [], acFound: true }
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(page.getByLabel("Car")).toBeVisible()
+  })
+})
+
+test("reaches nothing but telemetrist, through a search and a save", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const seen: string[] = []
+  context.on("request", (r) => seen.push(r.url()))
+  await telemetrist(page)
+  await page.goto("./")
+  await choose(page, "touring", "ring")
+  await find(page).click()
+  await expect(page.locator(".lap")).toBeVisible()
+  await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+  await expect(shown(page, "Saved lapseer")).toBeVisible()
+  const own = new URL(baseURL!).origin
+  expect(seen.filter((u) => !/^(blob|data):/.test(u) && new URL(u).origin !== own)).toEqual([])
+})
