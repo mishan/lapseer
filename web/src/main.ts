@@ -359,6 +359,34 @@ function raceSection() {
   )
 }
 
+/** The driver's margin against oversteer, which a steady-state lap can't feel. */
+function marginField() {
+  const o = state.options
+  return h(
+    "div",
+    { class: "row" },
+    h(
+      "label",
+      {},
+      "Keep the rear this much grippier",
+      h("input", {
+        type: "number",
+        min: "0",
+        "data-id": "understeer",
+        value: String(Number(((o.understeer ?? 0) * 100).toPrecision(6))),
+        onchange: (e) => {
+          const raw = (e.target as HTMLInputElement).value
+          const v = raw.trim() === "" ? 0 : Number(raw)
+          const rest = { ...o }
+          delete rest.understeer
+          dispatch({ kind: "options", options: v > 0 ? { ...rest, understeer: v / 100 } : rest })
+        },
+      }),
+      "%",
+    ),
+  )
+}
+
 function runSection() {
   const ready = state.car !== undefined && state.track !== undefined && reading === 0
   const run = state.run
@@ -366,6 +394,7 @@ function runSection() {
     "section",
     {},
     yoursChoice(),
+    marginField(),
     h(
       "div",
       { class: "row" },

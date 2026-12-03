@@ -30,6 +30,8 @@ export interface PlanOptions {
   fuelRate?: number
   /** The driver's setup, a setup file's values by section: compared with, and kept to, in place of the car's default. */
   base?: Record<string, number>
+  /** Share by which the rear's cornering grip is kept above the front's; none when absent. */
+  understeer?: number
 }
 
 export interface Plan {
@@ -67,6 +69,7 @@ export function searchOptions(o: PlanOptions): SearchOptions {
     ...(o.towWeight === undefined ? {} : { towWeight: o.towWeight }),
     ...(o.fuel === undefined ? {} : { fuel: o.fuel }),
     ...(o.ballast === undefined ? {} : { ballast: o.ballast }),
+    ...(o.understeer ? { understeer: o.understeer } : {}),
   }
 }
 
@@ -95,6 +98,11 @@ export function plan(given: Car, track: LapTrack, trackName: string, o: PlanOpti
       : [
           "brake balance for the hardest braking in a straight line; turning in may want it further back",
         ]),
+    ...(o.understeer
+      ? [
+          `the rear's cornering grip kept ${Number((o.understeer * 100).toPrecision(6))}% above the front's, as you asked`,
+        ]
+      : []),
     ...car.warnings,
   ]
   return {

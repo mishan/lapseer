@@ -150,7 +150,7 @@ export interface Car {
   /** Liters aboard by default and at most; CONSUMPTION, where given, burns rpm x throttle x it / 1000 liters a second. */
   fuel: { liters: number; max: number; consumption?: number }
   /** What the setup lets a driver choose of the brake balance (in percent at the front) and the fuel. */
-  ranges: { frontBias?: Range; fuel?: Range }
+  ranges: { frontBias?: Range; fuel?: Range; arbFront?: Range; arbRear?: Range }
   /** Share of the weight on the front axle. */
   frontWeight: number
   wheelbase: number
@@ -570,6 +570,8 @@ export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array
     ranges: {
       ...(valued("FRONT_BIAS") ? { frontBias: valued("FRONT_BIAS")! } : {}),
       ...(valued("FUEL") ? { fuel: valued("FUEL")! } : {}),
+      ...(range("ARB_FRONT") ? { arbFront: range("ARB_FRONT")! } : {}),
+      ...(range("ARB_REAR") ? { arbRear: range("ARB_REAR")! } : {}),
     },
     frontWeight: num("suspensions.ini", "BASIC", "CG_LOCATION"),
     wheelbase: num("suspensions.ini", "BASIC", "WHEELBASE"),

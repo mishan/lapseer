@@ -1,8 +1,8 @@
 # LapSeer
 
 Simulates a lap of an Assetto Corsa car from the car's own physics data and a
-track's AI line, and finds the gearing, brake balance and wing angles that lap
-fastest and the fuel a race needs, with what each is worth.
+track's AI line, and finds the gearing, brake balance, wing angles and anti-roll
+bars that lap fastest and the fuel a race needs, with what each is worth.
 
 ```sh
 lapseer --car content/cars/pm3dm_volvo_s40_btcc --track content/tracks/rt_daytona/tri-oval \
@@ -21,15 +21,19 @@ one their setup offers, so their worth is against a value no choice gets back:
 {
   "car": "pm3dm_volvo_s40_btcc",
   "track": "tri-oval",
-  "values": { "GEAR_6": 13, "FINAL_GEAR_RATIO": 11, "FRONT_BIAS": 78, "FUEL": 37 },
+  "values": {
+    "GEAR_6": 13, "FINAL_GEAR_RATIO": 11, "ARB_FRONT": 33405, "ARB_REAR": 37700, "FRONT_BIAS": 78,
+    "FUEL": 37
+  },
   "ratios": { "gears": [2.933, 2.286, 1.867, 1.588, 1.4, 1.118], "final": 3.308, "frontShare": 0.78 },
   "lapTime": 53.16,
   "towLapTime": 51.6,
   "baselineLapTime": 59.17,
-  "worth": { "GEAR_6": 4.16, "FINAL_GEAR_RATIO": 1.23, "FRONT_BIAS": 0 },
+  "worth": { "GEAR_6": 4.16, "FINAL_GEAR_RATIO": 1.23, "FRONT_BIAS": 0, "ARB_FRONT": 0, "ARB_REAR": 0 },
   "unoffered": [],
   "fuel": { "perLap": 1.35, "laps": 24, "liters": 37.0 },
   "assumptions": [
+    "anti-roll bars for how they share the load on each axle in a steady turn, not for turn-in, stability or kerbs, which the sim can't judge",
     "grip as the car's files state it",
     "fuel for 24 laps and one in reserve, 10% over the sim's burn of 1.35 l a lap",
     "brake balance for the hardest braking in a straight line; turning in may want it further back"
@@ -41,7 +45,10 @@ A gear the lap never uses isn't searched or named. `--calibration` takes the
 JSON `calibrate` returns; with a tow in it, the search also weighs a lap
 `--tow-gap` meters behind another car (15 by default), by `--tow-weight` (a
 half). `--race-laps` or `--race-minutes` sets the race to fuel for, at the
-server's `--fuel-rate` (100 percent by default). It exits 2 on a usage mistake
+server's `--fuel-rate` (100 percent by default). `--understeer` keeps the
+rear's cornering grip that many percent above the front's at every corner's
+limit, a margin against oversteer the sim can't feel, and the bars and the rest
+are chosen with it. It exits 2 on a usage mistake
 and 1 when the car or track can't be read.
 
 From code:

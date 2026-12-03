@@ -76,6 +76,20 @@ describe("the command line", () => {
     expect(gripped.assumptions).toContain("braking and traction grip as the car's files state them")
   })
 
+  it("keeps the rear grippier by the percent asked, and says so", async () => {
+    const plain = JSON.parse((await run("--car", carDir, "--track", layout)).out)
+    const kept = JSON.parse(
+      (await run("--car", carDir, "--track", layout, "--understeer", "30")).out,
+    )
+    const share = (r: { ratios: { arb: { front: number; rear: number } } }) =>
+      r.ratios.arb.front / (r.ratios.arb.front + r.ratios.arb.rear)
+    expect(share(kept)).toBeGreaterThan(share(plain))
+    expect(kept.assumptions).toContain(
+      "the rear's cornering grip kept 30% above the front's, as you asked",
+    )
+    expect(plain.assumptions.join()).not.toContain("kept")
+  })
+
   it("fuels a race of so many laps, 10% over the sim's burn and a lap in reserve", async () => {
     const plain = JSON.parse(
       (await run("--car", carDir, "--track", layout, "--race-laps", "10")).out,
@@ -218,6 +232,7 @@ describe("the command line", () => {
     [["--car", "x", "--track", "y", "--fuel", "lots"], /--fuel needs a number/],
     [["--car", "x", "--track", "y", "--wing", "3"], /Unknown option '--wing'/],
     [["--car", "x", "--track", "y", "--fuel", " "], /--fuel needs a number/],
+    [["--car", "x", "--track", "y", "--understeer=-5"], /--understeer needs a number from 0 up/],
     [
       ["--car", "x", "--track", "y", "--tow-weight", "1.5"],
       /--tow-weight needs a number from 0 to 1/,

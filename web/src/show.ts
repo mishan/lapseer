@@ -23,6 +23,8 @@ export function settingName(key: string): string {
       FINAL_GEAR_RATIO: "Final drive",
       FRONT_BIAS: "Brake balance",
       FUEL: "Fuel",
+      ARB_FRONT: "Front anti-roll bar",
+      ARB_REAR: "Rear anti-roll bar",
     }[key] ?? key
   )
 }
@@ -56,7 +58,7 @@ export function rows(p: Plan): Row[] {
             ? { setting: "Fuel", value: `${value} L` }
             : wing
               ? { setting: `Wing ${wing[1]}`, value: `${value}` }
-              : { setting: key, value: `${value}` }
+              : { setting: settingName(key), value: `${value}` }
     out.push({ ...row, ...(key === "FUEL" ? {} : worth(key)) })
   }
   return out

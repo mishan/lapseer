@@ -283,10 +283,12 @@ describe("a car's data", () => {
     expect(car.warnings).toEqual(["setup.ini sets WING_7, which aero.ini doesn't have; left out"])
   })
 
-  it("reads the brake balance and fuel the setup offers", () => {
+  it("reads the brake balance, fuel and anti-roll bars the setup offers", () => {
     expect(read().ranges).toEqual({
       frontBias: { setting: "FRONT_BIAS", min: 70, max: 85, step: 1 },
       fuel: { setting: "FUEL", min: 1, max: 60, step: 1 },
+      arbFront: { setting: "ARB_FRONT", min: 5000, max: 45000, step: 5000 },
+      arbRear: { setting: "ARB_REAR", min: 0, max: 16000, step: 2000 },
     })
   })
 

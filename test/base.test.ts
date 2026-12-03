@@ -39,12 +39,16 @@ describe("comparing with the driver's setup", () => {
   const found = plan(car, track, "test")
   const values = fileValues(found)
 
-  it("makes its gearing, balance and wings the car's own", () => {
+  it("makes its gearing, balance, wings and bars the car's own", () => {
     const { car: theirs, unread } = withBase(car, values)
     expect(unread).toEqual([])
     expect(ownSetup(theirs)).toEqual({ gears: found.ratios.gears, final: found.ratios.final })
     expect(theirs.brakes.frontShare).toBeCloseTo(found.values.FRONT_BIAS! / 100, 9)
     expect(theirs.wings.find((w) => w.setting)?.angle).toBe(found.values.WING_1)
+    expect([theirs.suspension.front.arb, theirs.suspension.rear.arb]).toEqual([
+      found.ratios.arb!.front,
+      found.ratios.arb!.rear,
+    ])
   })
 
   // Within a tie the search keeps the car's own, so the best setup, given as the driver's, is found again.
@@ -87,6 +91,8 @@ describe("comparing with the driver's setup", () => {
     ["a wing outside its range", { WING_1: 40 }, "WING_1"],
     ["a balance between its steps", { FRONT_BIAS: 80.5 }, "FRONT_BIAS"],
     ["a wing between its steps", { WING_1: 7.5 }, "WING_1"],
+    ["a bar between its steps", { ARB_FRONT: 12_345 }, "ARB_FRONT"],
+    ["a bar past its range", { ARB_REAR: 18_000 }, "ARB_REAR"],
   ])("leaves %s as the car's own, and says so", (_, given, key) => {
     const { car: theirs, unread } = withBase(car, given)
     expect(unread).toEqual([key])

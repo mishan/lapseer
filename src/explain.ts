@@ -128,6 +128,24 @@ export function explain(
     )
   }
 
+  for (const [end, range] of [
+    ["front", car.ranges.arbFront],
+    ["rear", car.ranges.arbRear],
+  ] as const) {
+    if (!range || !(range.setting in values)) continue
+    const steps = stepsOf(range)
+    curves.push(
+      curve(
+        range.setting,
+        nearest(steps, fromStored(range, values[range.setting]!)),
+        steps.map((k) => ({
+          label: `${stored(range, k)}`,
+          setup: { ...setup, arb: { ...setup.arb!, [end]: k } },
+        })),
+      ),
+    )
+  }
+
   // Time to each point, summed as simulate sums a lap's, for both setups.
   const along = (s: Setup) => {
     const { speed } = simulate(car, s, track, options)
