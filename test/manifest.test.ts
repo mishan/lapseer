@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
@@ -46,4 +47,13 @@ it.each([
   [{ "assets/a.js": "x" }, "0.1.0", /has no index\.html/],
 ])("refuses a build of %j at %s", (files, version, why) => {
   expect(() => manifest(build(files), version)).toThrow(why)
+})
+
+it("writes the manifest when run from a folder whose path has a space in it", () => {
+  const dir = build({ "index.html": "<!doctype html>" })
+  const scripts = join(dir, "a checkout", "scripts")
+  mkdirSync(scripts, { recursive: true })
+  copyFileSync(new URL("../scripts/manifest.mjs", import.meta.url), join(scripts, "manifest.mjs"))
+  execFileSync(process.execPath, [join(scripts, "manifest.mjs"), dir, "0.1.0"])
+  expect(existsSync(join(dir, "manifest.json"))).toBe(true)
 })

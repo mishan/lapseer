@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, relative, sep } from "node:path"
+import { pathToFileURL } from "node:url"
 
 /** The interface version this build speaks, and the least minor of it it needs. */
 export const API = { version: 1, minor: 0 }
@@ -33,7 +34,8 @@ export function manifest(dir, version) {
   return { app: "lapseer-web", version, api: API, files }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// As a URL, the way Node gives import.meta.url: a path with a space in it is encoded there.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [dir, version] = process.argv.slice(2)
   if (!dir || !version) {
     console.error("usage: node scripts/manifest.mjs <dist dir> <version>")
