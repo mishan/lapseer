@@ -50,7 +50,8 @@ export function stakes(curves: readonly Curve[]): Stake[] {
 }
 
 /** A setting whose every value laps alike, to the thousandth shown: nothing to chart. */
-export const flat = (curve: Curve) => (stakes([curve])[0]?.spread ?? 0) < 0.0005
+export const flat = (curve: Curve) =>
+  curve.points.every((p) => p.time !== undefined) && (stakes([curve])[0]?.spread ?? 0) < 0.0005
 
 /** Round ticks across [low, high], about `count` of them: steps of 1, 2 or 5 a power of ten. */
 export function ticks(low: number, high: number, count = 4): number[] {

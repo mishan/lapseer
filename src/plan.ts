@@ -240,7 +240,9 @@ export function readSetup(text: string): Record<string, number> {
     const head = /^\[(.+)\]$/.exec(code(line))
     if (head) section = head[1]!.trim().toUpperCase()
     else if (section !== undefined && valueLine(line)) {
-      const value = Number(code(line.slice(line.indexOf("=") + 1)))
+      const raw = code(line.slice(line.indexOf("=") + 1))
+      // Number("") is 0: an empty value would read as the first choice.
+      const value = raw === "" ? Number.NaN : Number(raw)
       if (Number.isFinite(value)) out[section] = value
     }
   }

@@ -22,7 +22,7 @@ const track = trackFromLine(
   ]),
 )
 const SAVED =
-  "[CAR]\r\nMODEL=touring\r\n\r\n[front_bias]\r\nVALUE=80 ; the driver's\r\n[WING_1]\r\nVALUE=3\r\nVALUE=7\r\n[TYRES]\r\nVALUE=x\r\n"
+  "[CAR]\r\nMODEL=touring\r\n\r\n[front_bias]\r\nVALUE=80 ; the driver's\r\n[WING_1]\r\nVALUE=3\r\nVALUE=7\r\n[TYRES]\r\nVALUE=x\r\n[INTERNAL_GEAR_4]\r\nVALUE= ; not chosen\r\n"
 
 describe("a saved setup", () => {
   it("reads as the game does: any case, comments cut, the last value counting, nothing that isn't a number", () => {
@@ -85,6 +85,8 @@ describe("comparing with the driver's setup", () => {
     ["a final drive that isn't a choice", { FINAL_RATIO: 1.5 }, "FINAL_RATIO"],
     ["a balance outside its range", { FRONT_BIAS: 50 }, "FRONT_BIAS"],
     ["a wing outside its range", { WING_1: 40 }, "WING_1"],
+    ["a balance between its steps", { FRONT_BIAS: 80.5 }, "FRONT_BIAS"],
+    ["a wing between its steps", { WING_1: 7.5 }, "WING_1"],
   ])("leaves %s as the car's own, and says so", (_, given, key) => {
     const { car: theirs, unread } = withBase(car, given)
     expect(unread).toEqual([key])

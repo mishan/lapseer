@@ -72,6 +72,8 @@ export function content() {
   put("setups/base.ini", BASE)
   put("setups/base-packed.ini", BASE.replace("MODEL=touring", "MODEL=packed"))
   put("setups/other.ini", BASE.replace("MODEL=touring", "MODEL=other_car"))
+  put("setups/winged.ini", `${BASE}[WING_1]\r\nVALUE=5\r\n`)
+  put("setups/notes.ini", "[NOTES]\r\nVALUE=1\r\n")
   return {
     root,
     car: (name: string) => join(root, "cars", name),

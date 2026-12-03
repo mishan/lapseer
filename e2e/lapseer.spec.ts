@@ -511,3 +511,31 @@ test("keeps the save's note when the explanation arrives after the save", async 
   await expect(page.locator(".why")).toBeVisible()
   await expect(shown(page, "Saved lapseer.ini")).toBeVisible()
 })
+
+test("compares with the setup picked last, though an earlier pick is read after it", async ({
+  page,
+}) => {
+  await pickCar(page, "touring")
+  await pickTrack(page, "ring")
+  await setProbe(page, { textDelay: 1500 })
+  await page.getByLabel("One of your setups for this car").setInputFiles(at.setup("base.ini"))
+  await setProbe(page, { textDelay: 0 })
+  await page.getByLabel("One of your setups for this car").setInputFiles(at.setup("winged.ini"))
+  await readsDone(page, "text")
+  await expect(page.locator("label", { hasText: "Your setup" }).locator(".chosen")).toHaveText(
+    "winged.ini",
+  )
+  await find(page).click()
+  await expect(shown(page, "faster than your setup winged")).toBeVisible()
+})
+
+test("refuses a file that isn't a setup when it's picked, and forgets the note with the car", async ({
+  page,
+}) => {
+  await pickCar(page, "touring")
+  await pickTrack(page, "ring")
+  await page.getByLabel("One of your setups for this car").setInputFiles(at.setup("notes.ini"))
+  await expect(shown(page, "That setup can't be used: the base has no [CAR] section")).toBeVisible()
+  await pickCar(page, "packed")
+  await expect(shown(page, "That setup can't be used")).toHaveCount(0)
+})

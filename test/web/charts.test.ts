@@ -58,28 +58,20 @@ describe("the result's charts", () => {
     expect(tick(v)).toBe(want)
   })
 
-  it("finds a setting flat when every value laps alike to the thousandth", () => {
+  it("finds the example curves flat only where every value laps alike", () => {
     expect(curves.map(flat)).toEqual([false, false, true])
-    expect(
-      flat({
-        setting: "x",
-        chosen: 0,
-        points: [
-          { label: "a", time: 90 },
-          { label: "b", time: 90.0004 },
-        ],
-      }),
-    ).toBe(true)
-    expect(
-      flat({
-        setting: "x",
-        chosen: 0,
-        points: [
-          { label: "a", time: 90 },
-          { label: "b", time: 90.001 },
-        ],
-      }),
-    ).toBe(false)
+  })
+
+  it.each([
+    ["alike to the thousandth", [90, 90.0004], true],
+    ["a thousandth apart", [90, 90.001], false],
+    // A value that can't run makes a difference, whatever the rest lap.
+    ["alike, but for one that can't run", [90, undefined], false],
+  ])("finds a setting whose values lap %s flat: %s", (_, times, want) => {
+    const points = times.map((time, i) =>
+      time === undefined ? { label: `${i}` } : { label: `${i}`, time },
+    )
+    expect(flat({ setting: "x", chosen: 0, points })).toBe(want)
   })
 
   it("puts the gap in kilometers", () => {

@@ -650,4 +650,15 @@ test.describe("compares with the driver's own setup, where telemetrist hands it 
       shown(page, "quali is no longer among your setups, so LapSeer writes these over"),
     ).toBeVisible()
   })
+
+  test("holds the search until the setups are listed and the one to compare with is read", async ({
+    page,
+  }) => {
+    await telemetrist(page, { ...reads, setupsDelay: 1500 })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(find(page)).toBeDisabled()
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+    await expect(find(page)).toBeEnabled()
+  })
 })

@@ -4,7 +4,13 @@
  * keeps to it where a choice gains nothing, and measures the gap from it.
  */
 
-import type { Car, RatioSetting } from "./car.js"
+import type { Car, Range, RatioSetting } from "./car.js"
+
+/** On one of the range's steps, as the search offers them; float noise allowed. */
+const offered = (r: Range, v: number) => {
+  const steps = (v - r.min) / r.step
+  return v >= r.min && v <= r.max && Math.abs(steps - Math.round(steps)) < 1e-6
+}
 
 /**
  * The car with `values`, a setup file's by section, as its own. A value that
@@ -38,8 +44,7 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
   const bias = car.ranges.frontBias
   const percent = bias && values[bias.setting]
   if (bias && percent !== undefined) {
-    if (percent >= bias.min && percent <= bias.max)
-      brakes = { ...brakes, frontShare: percent / 100 }
+    if (offered(bias, percent)) brakes = { ...brakes, frontShare: percent / 100 }
     else unread.push(bias.setting)
   }
 
@@ -47,7 +52,7 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
     const range = w.setting
     const angle = range && values[range.setting]
     if (!range || angle === undefined) return w
-    if (angle < range.min || angle > range.max) {
+    if (!offered(range, angle)) {
       unread.push(range.setting)
       return w
     }

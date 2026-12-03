@@ -36,6 +36,8 @@ let worker: Worker | undefined
 const notes = { car: "", track: "", save: "", yours: "" }
 /** The driver's setups being read, which the search must wait for: a count, as a car change can start one before the last ends. */
 let reading = 0
+/** Advanced by each setup chosen and each car or track folder changed: a read that finds it moved is stale. */
+let yoursRead = 0
 /** The setup to save over, chosen where telemetrist can't hand one over to compare with. */
 let over: string | undefined
 // The save form's choices, kept across renders.
@@ -217,7 +219,11 @@ function carSection() {
         }
         notes.car = ""
         // A setup for another car is no base for this one.
-        if (got.folder !== car?.folder) delete save.base
+        if (got.folder !== car?.folder) {
+          delete save.base
+          notes.yours = ""
+          yoursRead++
+        }
         car = got
         dispatch({ kind: "car", name: got.folder })
       }),
@@ -677,7 +683,11 @@ function choose(what: "car" | "track", value: string) {
   // telemetrist lists the driver's setups by car and track folder: another folder's list replaces it.
   const other = what === "car" || split(value)[0] !== split(state.track ?? "")[0]
   if (what === "track" && other && state.yours) dispatch({ kind: "yours" })
-  if (other) saving = undefined
+  if (other) {
+    saving = undefined
+    notes.yours = ""
+    yoursRead++
+  }
   dispatch({ kind: what, name: value })
   void lookUpSaving()
 }
@@ -695,6 +705,12 @@ async function lookUpSaving() {
   const current = () => state.car === car && split(state.track ?? "")[0] === folder
   // None yet for this car and track: the first listed is picked, on a new choice or a check again.
   const had = saving?.key === key && saving.setups.length > 0
+  // Until the list arrives, the setup to compare with isn't known: no search yet.
+  const holds = canRead()
+  if (holds) {
+    reading++
+    render()
+  }
   try {
     const [setups, ranges] = await Promise.all([tel.setups(car, folder), tel.hasRanges(car)])
     if (!current()) return
@@ -704,6 +720,8 @@ async function lookUpSaving() {
   } catch (e) {
     if (!current()) return
     saving = { key, setups: [], ranges: false, error: (e as Error).message }
+  } finally {
+    if (holds) reading--
   }
   render()
 }
@@ -944,12 +962,14 @@ const canRead = () => source.kind === "telemetrist" && source.hello.features.inc
 async function chooseYours(name: string) {
   notes.yours = ""
   if (!name || !tel || state.car === undefined || state.track === undefined) {
+    yoursRead++
     if (state.yours) dispatch({ kind: "yours" })
     return
   }
   const car = state.car
   const [folder] = split(state.track)
-  const current = () => state.car === car && split(state.track ?? "")[0] === folder
+  const mine = ++yoursRead
+  const current = () => mine === yoursRead
   reading++
   render()
   try {
@@ -971,15 +991,19 @@ async function pickYours(file: File | undefined) {
   notes.yours = ""
   notes.save = ""
   if (!file) {
+    yoursRead++
     delete save.base
     return dispatch({ kind: "yours" })
   }
   const car = state.car
+  const mine = ++yoursRead
   reading++
   render()
   try {
     const text = await file.text()
-    if (state.car !== car) return
+    if (mine !== yoursRead) return
+    // Throws for a file with no [CAR], which no download could be written over.
+    mergeSetup(text, {})
     const model = parseIni(text).get("CAR")?.get("MODEL")
     if (model !== undefined && car !== undefined && model.toLowerCase() !== car.toLowerCase())
       throw new Error(`it's a setup for ${model}, not ${car}`)
@@ -989,6 +1013,7 @@ async function pickYours(file: File | undefined) {
       yours: { name: file.name.replace(/\.ini$/i, ""), values: readSetup(text) },
     })
   } catch (e) {
+    if (mine !== yoursRead) return
     delete save.base
     notes.yours = `That setup can't be used: ${(e as Error).message}.`
     if (state.yours) dispatch({ kind: "yours" })
