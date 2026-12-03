@@ -24,6 +24,8 @@ export type Found =
   | { kind: "picked" }
   | { kind: "telemetrist"; hello: Hello }
   | { kind: "needsUpdate" }
+  /** telemetrist speaks only a later interface than this page: it serves an older page than it should. */
+  | { kind: "pageTooOld" }
   | { kind: "noAc" }
   | { kind: "notAnswering" }
 
@@ -33,10 +35,10 @@ export type Found =
  * one that doesn't speak this page's interface is told to update. Served from
  * this machine but not answering, it's telemetrist, stopped or stuck.
  */
-export async function detect(get: Get, loopback: boolean): Promise<Found> {
+export async function detect(get: Get, loopback: boolean, wait = 3000): Promise<Found> {
   let response: Response
   try {
-    response = await get("v1/hello", { signal: AbortSignal.timeout(3000) })
+    response = await get("v1/hello", { signal: AbortSignal.timeout(wait) })
   } catch {
     return loopback ? { kind: "notAnswering" } : { kind: "picked" }
   }
@@ -49,7 +51,10 @@ export async function detect(get: Get, loopback: boolean): Promise<Found> {
     return { kind: "picked" }
   }
   const minor = hello.api?.[String(API.version)]
-  if (typeof minor !== "number" || minor < API.minor) return { kind: "needsUpdate" }
+  if (typeof minor !== "number" || minor < API.minor)
+    return Object.keys(hello.api ?? {}).some((v) => Number(v) > API.version)
+      ? { kind: "pageTooOld" }
+      : { kind: "needsUpdate" }
   if (!hello.acFound) return { kind: "noAc" }
   return { kind: "telemetrist", hello }
 }
@@ -95,12 +100,21 @@ async function why(response: Response): Promise<string> {
   return `telemetrist answered ${response.status}`
 }
 
-const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+/** Base64 to bytes by index: a car's files run to megabytes, and iterating the string is 30 times slower. */
+function bytes(base64: string): Uint8Array {
+  const text = atob(base64)
+  const out = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i)
+  return out
+}
 const part = encodeURIComponent
 
-export function client(get: Get) {
+/** Seconds to wait on telemetrist: it reads from this machine's disk, so even a big car is quick. */
+const WAIT = 30_000
+
+export function client(get: Get, wait = WAIT) {
   const json = async <T>(url: string): Promise<T> => {
-    const response = await get(url)
+    const response = await get(url, { signal: AbortSignal.timeout(wait) })
     if (!response.ok) throw new Error(await why(response))
     return (await response.json()) as T
   }
@@ -124,7 +138,7 @@ export function client(get: Get) {
       ),
     /** Whether telemetrist knows the car's setup ranges, without which it won't save. */
     hasRanges: async (car: string) => {
-      const response = await get(`v1/ranges/${part(car)}`)
+      const response = await get(`v1/ranges/${part(car)}`, { signal: AbortSignal.timeout(wait) })
       if (response.status === 404) return false
       if (!response.ok) throw new Error(await why(response))
       return true

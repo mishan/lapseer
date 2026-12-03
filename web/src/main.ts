@@ -40,7 +40,18 @@ let source: Found | { kind: "detecting" } = { kind: "detecting" }
 let tel: Client | undefined
 let catalog: { cars: CarEntry[]; tracks: TrackEntry[] } | undefined
 /** The driver's setups for the chosen car and track, and whether telemetrist can save them. */
-let saving: { key: string; setups: string[]; ranges: boolean; base?: string } | undefined
+let saving:
+  | {
+      key: string
+      setups: string[]
+      ranges: boolean
+      base?: string
+      error?: string
+      busy?: boolean
+    }
+  | undefined
+/** Why telemetrist couldn't be used, in its own words, when it said. */
+let startError = ""
 const telemetrist = () => source.kind === "telemetrist" && tel !== undefined
 
 const app = document.getElementById("app")!
@@ -548,6 +559,12 @@ function telemetristCar() {
         ),
       ),
     ),
+    cars.length === 0 &&
+      h(
+        "p",
+        { class: "hint" },
+        "telemetrist lists no car with its data (a data.acd, or a data folder).",
+      ),
     notes.car && h("p", { class: "error", role: "alert" }, notes.car),
   )
 }
@@ -569,6 +586,7 @@ function layouts() {
 }
 
 function telemetristTrack() {
+  const listed = layouts()
   return h(
     "section",
     {},
@@ -585,7 +603,7 @@ function telemetristTrack() {
         { value: "", ...(state.track === undefined ? { selected: true } : {}) },
         "Choose a track",
       ),
-      ...layouts().map((t) =>
+      ...listed.map((t) =>
         h(
           "option",
           { value: t.value, ...(t.value === state.track ? { selected: true } : {}) },
@@ -593,6 +611,12 @@ function telemetristTrack() {
         ),
       ),
     ),
+    listed.length === 0 &&
+      h(
+        "p",
+        { class: "hint" },
+        "telemetrist lists no track with a racing line (ai\\fast_lane.ai).",
+      ),
     notes.track && h("p", { class: "error", role: "alert" }, notes.track),
   )
 }
@@ -608,18 +632,25 @@ function choose(what: "car" | "track", value: string) {
   void lookUpSaving()
 }
 
-/** The driver's setups for the chosen car at the chosen track, and whether telemetrist can save one. */
+/**
+ * The driver's setups for the chosen car at the chosen track, and whether
+ * telemetrist can save one. A base they chose stays chosen while it's listed,
+ * so a second save starts from theirs, not from the one LapSeer just wrote.
+ */
 async function lookUpSaving() {
   if (!tel || state.car === undefined || state.track === undefined) return
   const car = state.car
   const [folder] = split(state.track)
   const key = `${car}|${folder}`
+  const chosen = saving?.key === key ? saving.base : undefined
+  const current = () => state.car === car && split(state.track ?? "")[0] === folder
   try {
     const [setups, ranges] = await Promise.all([tel.setups(car, folder), tel.hasRanges(car)])
-    if (state.car !== car || split(state.track ?? "")[0] !== folder) return
-    saving = { key, setups, ranges }
+    if (!current()) return
+    saving = { key, setups, ranges, ...(chosen && setups.includes(chosen) ? { base: chosen } : {}) }
   } catch (e) {
-    notes.save = `telemetrist couldn't list your setups: ${(e as Error).message}`
+    if (!current()) return
+    saving = { key, setups: [], ranges: false, error: (e as Error).message }
   }
   render()
 }
@@ -633,24 +664,53 @@ function telemetristSave(
   const [folder] = split(trackLabel)
   const info = saving?.key === `${carName}|${folder}` ? saving : undefined
   const heading = h("h2", {}, "4. Save it")
+  const again = h(
+    "button",
+    { type: "button", "data-id": "lookup", onclick: () => void lookUpSaving() },
+    "Check again",
+  )
   if (!info)
     return h("section", {}, heading, h("p", { class: "hint" }, "Looking up your setups for it…"))
+  if (info.error)
+    return h(
+      "div",
+      {},
+      h("p", { class: "error" }, `telemetrist couldn't list your setups for it: ${info.error}`),
+      again,
+      downloadSection(plan, carName, trackLabel, "Or download it now, over a setup you pick:"),
+    )
   if (!info.ranges)
-    return downloadSection(
-      plan,
-      carName,
-      trackLabel,
-      "telemetrist doesn't know this car's setup ranges yet, and won't write a setup it can't check: drive the car once in Assetto Corsa with telemetrist running, then save it here. Or download it now, over one of your setups:",
+    return h(
+      "div",
+      {},
+      again,
+      downloadSection(
+        plan,
+        carName,
+        trackLabel,
+        "telemetrist doesn't know this car's setup ranges yet, and won't write a setup it can't check: drive the car once in Assetto Corsa with telemetrist running, then check again. Or download it now, over one of your setups:",
+      ),
     )
   if (info.setups.length === 0)
-    return downloadSection(
-      plan,
-      carName,
-      trackLabel,
-      "You have no setup for this car at this track yet, and a setup file has to list every setting. Save any, even the default, in the garage once, then save it here. Or download it now, over a setup you pick:",
+    return h(
+      "div",
+      {},
+      again,
+      downloadSection(
+        plan,
+        carName,
+        trackLabel,
+        "You have no setup for this car at this track yet, and a setup file has to list every setting. Save any, even the default, in the garage once, then check again. Or download it now, over a setup you pick:",
+      ),
     )
   const base = info.base ?? info.setups[0]!
   const write = async () => {
+    // One save at a time: a second would only meet the first's file as a name
+    // taken. The button is disabled too, but a click already on its way, or one
+    // on the button this render replaces, still arrives here.
+    if (info.busy) return
+    info.busy = true
+    render()
     // A result changed while saving is no longer the one saved.
     const from = state.run
     const name = save.name.replace(/\.ini$/i, "") || "lapseer"
@@ -661,7 +721,8 @@ function telemetristSave(
       base,
       values: fileValues(plan),
     })
-    if (state.run !== from) return
+    info.busy = false
+    if (state.run !== from) return render()
     notes.save =
       saved.kind === "saved"
         ? [
@@ -703,7 +764,7 @@ function telemetristSave(
           {
             "data-id": "base",
             onchange: (e) => {
-              if (saving) saving.base = (e.target as HTMLSelectElement).value
+              info.base = (e.target as HTMLSelectElement).value
               notes.save = ""
               render()
             },
@@ -726,7 +787,13 @@ function telemetristSave(
       ),
       h(
         "button",
-        { type: "button", class: "primary", "data-id": "save", onclick: () => void write() },
+        {
+          type: "button",
+          class: "primary",
+          "data-id": "save",
+          ...(info.busy ? { disabled: true } : {}),
+          onclick: () => void write(),
+        },
         "Save to Assetto Corsa",
       ),
     ),
@@ -745,7 +812,13 @@ function statusSection() {
     h("section", {}, h("p", { role: "status" }, text), again && retry)
   switch (source.kind) {
     case "notAnswering":
-      return say("telemetrist isn't answering. Check it's running, then try again.")
+      return say(
+        startError
+          ? `telemetrist couldn't list what's installed: ${startError}. Try again once it's fixed.`
+          : "telemetrist isn't answering. Check it's running, then try again.",
+      )
+    case "pageTooOld":
+      return say("telemetrist is newer than this page. Reload to get the page it serves.", false)
     case "needsUpdate":
       return say(
         "This version of LapSeer needs a newer telemetrist. Update telemetrist, then reload this page.",
@@ -763,6 +836,7 @@ function statusSection() {
 /** Finds who serves the page and, from telemetrist, what's installed; then any car and track the link names. */
 async function start() {
   source = { kind: "detecting" }
+  startError = ""
   render()
   const get = (url: string, init?: RequestInit) => fetch(url, init)
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
@@ -771,7 +845,8 @@ async function start() {
     tel = client(get)
     try {
       catalog = { cars: await tel.cars(), tracks: await tel.tracks() }
-    } catch {
+    } catch (e) {
+      startError = (e as Error).message
       source = { kind: "notAnswering" }
       render()
       return
@@ -788,10 +863,12 @@ function prefill() {
   const carParam = q.get("car")
   const trackParam = q.get("track")
   if (carParam) {
-    if (catalog?.cars.some((c) => c.folder === carParam && c.hasData))
-      dispatch({ kind: "car", name: carParam })
+    const listed = catalog?.cars.find((c) => c.folder === carParam)
+    if (listed?.hasData) dispatch({ kind: "car", name: carParam })
     else
-      notes.car = `The link names the car ${carParam}, which telemetrist doesn't have installed. Choose one here.`
+      notes.car = listed
+        ? `The link names the car ${carParam}, which has no data.acd and no data folder, so it can't be simulated. Choose another here.`
+        : `The link names the car ${carParam}, which telemetrist doesn't have installed. Choose one here.`
   }
   if (trackParam) {
     const layout = q.get("layout")

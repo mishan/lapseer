@@ -24,8 +24,14 @@ describe("who serves the page", () => {
     ["GitHub Pages, with no interface", serve({}), false, { kind: "picked" }],
     ["telemetrist", serve({ "v1/hello": ok(hello) }), true, { kind: "telemetrist", hello }],
     [
-      "a telemetrist speaking only a later interface",
+      "a telemetrist newer than this page",
       serve({ "v1/hello": ok({ ...hello, api: { "2": 0 } }) }),
+      true,
+      { kind: "pageTooOld" },
+    ],
+    [
+      "a telemetrist older than this page",
+      serve({ "v1/hello": ok({ ...hello, api: { "0": 4 } }) }),
       true,
       { kind: "needsUpdate" },
     ],
@@ -49,6 +55,14 @@ describe("who serves the page", () => {
     ],
   ] as const)("knows %s", async (_, get, loopback, found) => {
     expect(await detect(get, loopback)).toEqual(found)
+  })
+
+  it("gives up on a hello that hangs, as telemetrist not answering", async () => {
+    const hangs: Get = (_, init) =>
+      new Promise((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+      )
+    expect(await detect(hangs, true, 50)).toEqual({ kind: "notAnswering" })
   })
 
   it("takes a hello it can't reach, on this machine, as telemetrist not answering", async () => {
@@ -123,8 +137,24 @@ describe("telemetrist's interface", () => {
       base: "race",
       values: { FRONT_BIAS: 78 },
     }
-    expect(await client(get).save(request)).toEqual(saved)
+    let sent: RequestInit | undefined
+    const spy: Get = (url, init) => {
+      sent = init
+      return get(url, init)
+    }
+    expect(await client(spy).save(request)).toEqual(saved)
     expect(get.seen).toEqual(["POST v1/setup"])
+    // JSON, which telemetrist's guard requires of a POST.
+    expect(new Headers(sent?.headers).get("Content-Type")).toBe("application/json")
+    expect(JSON.parse(String(sent?.body))).toEqual(request)
+  })
+
+  it("gives up on a request that hangs, with no answer to wait for", async () => {
+    const hangs: Get = (_, init) =>
+      new Promise((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+      )
+    await expect(client(hangs, 50).cars()).rejects.toThrow()
   })
 
   it("can't tell whether a save with no answer was written", async () => {
