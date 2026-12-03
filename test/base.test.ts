@@ -162,13 +162,18 @@ describe("the differential in a plan", () => {
     )
   })
 
-  it("says so where locking it gains nothing, and where all-wheel drive leaves it out", () => {
-    const tight = { ...car, diff: { power: 0.99, preload: 5000 } }
-    expect(plan(tight, track, "test").assumptions).toContain(
+  it.each([
+    [
+      "where locking it gains nothing",
+      { ...car, diff: { power: 0.99, preload: 5000 } },
       "the differential as set, 99% locking under power and 5000 N m preload; locking it would gain nothing here",
-    )
-    expect(plan({ ...car, drive: "AWD" }, track, "test").assumptions).toContain(
+    ],
+    [
+      "where all-wheel drive leaves it out",
+      { ...car, drive: "AWD" as const },
       "all-wheel drive's differentials left out: each driven tire pulls with its own grip",
-    )
+    ],
+  ])("says so %s", (_, given, said) => {
+    expect(plan(given, track, "test").assumptions).toContain(said)
   })
 })
