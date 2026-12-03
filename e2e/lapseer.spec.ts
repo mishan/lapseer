@@ -28,6 +28,8 @@ interface Probe {
   crashAfterPlan: boolean
   /** Explanations kept back until a test lets them through. */
   holdExplained: boolean
+  /** Explanations handed to the page. */
+  explained: number
 }
 
 /**
@@ -53,6 +55,7 @@ test.beforeEach(async ({ page }) => {
       hold: false,
       crashAfterPlan: false,
       holdExplained: false,
+      explained: 0,
     }
     Object.assign(window, { probe })
     const Native = window.Worker
@@ -67,8 +70,9 @@ test.beforeEach(async ({ page }) => {
           set(handler: (e: MessageEvent) => void) {
             own.set!.call(this, (e: MessageEvent) => {
               if (probe.hold) return
-              if (probe.holdExplained && e.data?.kind === "explained") {
-                const release = () => (probe.holdExplained ? setTimeout(release, 20) : handler(e))
+              if (e.data?.kind === "explained" && !probe.crashAfterPlan) {
+                const release = (): unknown =>
+                  probe.holdExplained ? setTimeout(release, 20) : (handler(e), probe.explained++)
                 return release()
               }
               if (probe.crashAfterPlan && e.data?.kind === "explained") {
@@ -525,6 +529,22 @@ test("keeps the save's note when the explanation arrives after the save", async 
   await setProbe(page, { holdExplained: false })
   await expect(page.locator(".why")).toBeVisible()
   await expect(shown(page, "Saved lapseer.ini")).toBeVisible()
+})
+
+test("keeps a click on a button the charts' arrival redraws while it's pressed", async ({
+  page,
+}) => {
+  await setProbe(page, { holdExplained: true })
+  await search(page, "touring", "base.ini")
+  await expect(page.locator(".lap")).toBeVisible()
+  await page.getByRole("button", { name: "Download setup" }).hover()
+  await page.mouse.down()
+  await setProbe(page, { holdExplained: false })
+  await page.waitForFunction(() => (window as unknown as { probe: Probe }).probe.explained > 0)
+  const saved = page.waitForEvent("download")
+  await page.mouse.up()
+  await saved
+  await expect(page.locator(".why")).toBeVisible()
 })
 
 test("compares with the setup picked last, though an earlier pick is read after it", async ({

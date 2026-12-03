@@ -79,6 +79,16 @@ describe("comparing with the driver's setup", () => {
     expect(plan(withBase(car, {}).car, track, "test").baselineLapTime).toBeCloseTo(own, 9)
   })
 
+  it("says it couldn't take a differential the car's files don't have", () => {
+    const { diff: _, ...open } = car
+    expect(withBase(open, { DIFF_POWER: 60 }).unread).toEqual(["DIFF_POWER"])
+  })
+
+  it("takes the differential from the driver's setup, its lock in percent", () => {
+    const { car: theirs, unread } = withBase(car, { DIFF_POWER: 60, DIFF_PRELOAD: 80 })
+    expect([theirs.diff, unread]).toEqual([{ power: 0.6, preload: 80 }, []])
+  })
+
   it("passes over a value for a setting the setup can't change", () => {
     // The fixture's second gear has no setup choices.
     expect(withBase(car, { INTERNAL_GEAR_3: 1 })).toEqual({ car, unread: [] })
@@ -93,6 +103,8 @@ describe("comparing with the driver's setup", () => {
     ["a wing between its steps", { WING_1: 7.5 }, "WING_1"],
     ["a bar between its steps", { ARB_FRONT: 12_345 }, "ARB_FRONT"],
     ["a bar past its range", { ARB_REAR: 18_000 }, "ARB_REAR"],
+    ["a differential lock between its steps", { DIFF_POWER: 55 }, "DIFF_POWER"],
+    ["a preload past its range", { DIFF_PRELOAD: 120 }, "DIFF_PRELOAD"],
   ])("leaves %s as the car's own, and says so", (_, given, key) => {
     const { car: theirs, unread } = withBase(car, given)
     expect(unread).toEqual([key])
@@ -135,5 +147,33 @@ describe("a wing the setup holds by its click", () => {
   // 6 is an angle the wing offers, but no click.
   it("leaves a click past its last as the car's own, and says so", () => {
     expect(withBase(clicked, { WING_1: 6 })).toEqual({ car: clicked, unread: ["WING_1"] })
+  })
+})
+
+describe("the differential in a plan", () => {
+  it("says what locking it would gain, timed as a lap with it locked on the plan's options", () => {
+    const o = { understeer: 0.2, fuel: 10 }
+    const p = plan(car, track, "test", o)
+    const locked = { ...car, diff: { power: 1, preload: 40 } }
+    const gain = p.lapTime - simulate(locked, p.ratios, track, o).time
+    expect(gain).toBeGreaterThan(0.0005)
+    expect(p.assumptions).toContain(
+      `the differential as set, 30% locking under power and 40 N m preload; locked, the lap would be ${gain.toFixed(3)} s quicker, but a locked differential pushes wide under power, which the sim can't feel`,
+    )
+  })
+
+  it.each([
+    [
+      "where locking it gains nothing",
+      { ...car, diff: { power: 0.99, preload: 5000 } },
+      "the differential as set, 99% locking under power and 5000 N m preload; locking it would gain nothing here",
+    ],
+    [
+      "where all-wheel drive leaves it out",
+      { ...car, drive: "AWD" as const },
+      "all-wheel drive's differentials left out: each driven tire pulls with its own grip",
+    ],
+  ])("says so %s", (_, given, said) => {
+    expect(plan(given, track, "test").assumptions).toContain(said)
   })
 })

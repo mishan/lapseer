@@ -7,8 +7,8 @@
 import { withBase } from "./base.js"
 import type { Calibration } from "./calibrate.js"
 import type { Car } from "./car.js"
-import { optimize, type SearchOptions } from "./search.js"
-import type { Lap, Setup } from "./sim.js"
+import { type Found, optimize, type SearchOptions } from "./search.js"
+import { type Lap, type Setup, simulate } from "./sim.js"
 import type { LapTrack } from "./track.js"
 
 /** Fuel carried over what the sim burns: against six rounds of real laps it read 2.5% under to 7% over. */
@@ -98,6 +98,7 @@ export function plan(given: Car, track: LapTrack, trackName: string, o: PlanOpti
       : [
           "brake balance for the hardest braking in a straight line; turning in may want it further back",
         ]),
+    ...differential(car, track, found, o),
     ...(o.understeer
       ? [
           `the rear kept ${Number((o.understeer * 100).toPrecision(6))}% more cornering grip than it uses, so the front reaches its limit first, as you asked`,
@@ -121,6 +122,28 @@ export function plan(given: Car, track: LapTrack, trackName: string, o: PlanOpti
     ...(race?.fuel ? { fuel: race.fuel } : {}),
     assumptions,
   }
+}
+
+/** What the plan takes of the differential, and what locking it would be worth. */
+function differential(car: Car, track: LapTrack, found: Found, o: PlanOptions): string[] {
+  if (car.drive === "AWD")
+    return ["all-wheel drive's differentials left out: each driven tire pulls with its own grip"]
+  const d = car.diff
+  if (!d || d.power >= 1) return []
+  const locked = simulate(
+    { ...car, diff: { power: 1, preload: d.preload } },
+    found.setup,
+    track,
+    searchOptions(o),
+  )
+  const gain = found.lap.time - locked.time
+  const set = `the differential as set, ${Number((d.power * 100).toPrecision(6))}% locking under power and ${d.preload} N m preload`
+  return [
+    // Under half a millisecond would print as 0.000 s.
+    gain >= 0.0005
+      ? `${set}; locked, the lap would be ${gain.toFixed(3)} s quicker, but a locked differential pushes wide under power, which the sim can't feel`
+      : `${set}; locking it would gain nothing here`,
+  ]
 }
 
 /**

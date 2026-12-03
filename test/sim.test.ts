@@ -1390,3 +1390,102 @@ it.each([
   expect(after).not.toBe(plain.time)
   expect(after).toBe(simulate(fresh, { ...ownSetup(fresh), ...extra }, bend, o).time)
 })
+
+describe("a differential sharing the drive between the driven tires", () => {
+  const sensitive = (t: Tire) => ({ ...t, lsExpX: 0.8, lsExpY: 0.8 })
+  const with_ = (diff?: Car["diff"], drive: Car["drive"] = "FWD") => {
+    const c = car()
+    const { diff: _, ...rest } = c
+    return {
+      ...rest,
+      drive,
+      tires: { front: sensitive(c.tires.front), rear: sensitive(c.tires.rear) },
+      ...(diff ? { diff } : {}),
+    }
+  }
+  const pull = (c: Car, lateral: number, use = 0.5) => {
+    const f = forces(c, ownSetup(c))
+    return f.traction(3500, 3500, lateral, { front: use, rear: use })
+  }
+
+  it("pulls no harder than locked, harder the more it locks, and as locked going straight", () => {
+    const r = random(7)
+    for (let n = 0; n < 200; n++) {
+      const lateral = (r() * 2 - 1) * 12
+      const use = r()
+      const locked = pull(with_(), lateral, use)
+      const lock = (power: number, preload: number) => pull(with_({ power, preload }), lateral, use)
+      const power = r() * 0.9
+      const preload = r() * 200
+      expect(lock(power, preload)).toBeLessThanOrEqual(locked + 1e-9)
+      expect(lock(power + 0.05, preload)).toBeGreaterThanOrEqual(lock(power, preload) - 1e-9)
+      expect(lock(power, preload + 20)).toBeGreaterThanOrEqual(lock(power, preload) - 1e-9)
+      expect(lock(1, 0)).toBeCloseTo(locked, 9)
+      expect(lock(1.5, 0)).toBeCloseTo(locked, 9)
+      expect(pull(with_({ power, preload }), 0, use)).toBeCloseTo(pull(with_(), 0, use), 9)
+    }
+  })
+
+  it("gives an open one's axle twice what its lighter tire can take", () => {
+    const open = with_({ power: 0, preload: 0 })
+    const moved = forces(open, ownSetup(open)).transfer(3500, 3500, 10).front
+    expect(moved).toBeGreaterThan(0)
+    const t = open.tires.front
+    const lighter = t.dxRef * t.fz0 ** 0.2 * (3500 - moved) ** 0.8
+    expect(pull(open, 10)).toBeCloseTo(2 * lighter * Math.sqrt(1 - 0.5 ** 2), 6)
+    expect(pull(open, 10)).toBeLessThan(pull(with_(), 10))
+  })
+
+  it.each([
+    ["front", "FWD"],
+    ["rear", "RWD"],
+  ] as const)(
+    "lets a limited-slip one's heavier %s tire take more by its preload and its share of the drive",
+    (axle, drive) => {
+      // The driven tire smaller than the other: the preload's force is at the driven wheel's radius.
+      const c = with_({ power: 0.25, preload: 60 }, drive)
+      const ls = { ...c, tires: { ...c.tires, [axle]: { ...c.tires[axle], radius: 0.25 } } }
+      const moved = forces(ls, ownSetup(ls)).transfer(3500, 3500, 10)[axle]
+      const t = ls.tires[axle]
+      const grip = (fz: number) => t.dxRef * t.fz0 ** 0.2 * fz ** 0.8 * Math.sqrt(1 - 0.5 ** 2)
+      const [lo, hi] = [grip(3500 - moved), grip(3500 + moved)]
+      const more = (60 / 0.25 + 2 * 0.25 * lo) / 0.75
+      expect(2 * lo + more).toBeLessThan(lo + hi)
+      expect(pull(ls, 10)).toBeCloseTo(2 * lo + more, 6)
+    },
+  )
+
+  it("never laps slower for locking more, out of a hairpin onto a straight, its engine turning with real inertia", () => {
+    const hairpin = track([
+      ...Array.from({ length: 30 }, () => ({ ...flat, curvature: 1 / 25 })),
+      ...Array.from({ length: 300 }, () => flat),
+    ])
+    // An engine just strong enough to spin its wheels mustn't shed its own
+    // inertia and pull harder than one whose tires hold.
+    const turning = (power: number) => {
+      const c = with_({ power, preload: 0 })
+      return { ...c, engine: { ...c.engine, inertia: 0.3 } }
+    }
+    const times = Array.from({ length: 21 }, (_, k) => lap(turning(k / 20), hairpin).time)
+    for (let k = 1; k < times.length; k++)
+      expect(times[k], `power ${k / 20}`).toBeLessThanOrEqual(times[k - 1]! + 1e-9)
+  })
+
+  it("leaves all-wheel drive pulling with every tire's own grip", () => {
+    const lateral = 10
+    expect(pull(with_({ power: 0, preload: 0 }, "AWD"), lateral)).toBeCloseTo(
+      pull(with_(undefined, "AWD"), lateral),
+      9,
+    )
+  })
+
+  it("laps an open one slower out of a hairpin than a locked one, and no slower down a straight", () => {
+    const hairpin = track([
+      ...Array.from({ length: 30 }, () => ({ ...flat, curvature: 1 / 25 })),
+      ...Array.from({ length: 300 }, () => flat),
+    ])
+    const open = with_({ power: 0, preload: 0 })
+    expect(lap(open, hairpin).time).toBeGreaterThan(lap(with_(), hairpin).time)
+    expect(lap(open, straight(1000)).time).toBe(lap(with_(), straight(1000)).time)
+  })
+})

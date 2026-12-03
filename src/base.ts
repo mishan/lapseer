@@ -1,6 +1,6 @@
 /**
  * A car as the driver runs it: a saved setup's gearing, brake balance,
- * wings and anti-roll bars as the car's own, so the search compares with the setup they race,
+ * wings, anti-roll bars and differential as the car's own, so the search compares with the setup they race,
  * keeps to it where a choice gains nothing, and measures the gap from it.
  */
 
@@ -73,8 +73,27 @@ export function withBase(car: Car, values: Record<string, number>): { car: Car; 
     rear: bar(car.suspension.rear, car.ranges.arbRear),
   }
 
+  // Never searched, only taken from the driver's setup: DIFF_POWER in percent.
+  let diff = car.diff
+  const lock = (range: Range | undefined, key: "power" | "preload", scale: number) => {
+    const held = range && values[range.setting]
+    if (!range || held === undefined) return
+    if (diff && offered(range, held)) diff = { ...diff, [key]: held * scale }
+    else unread.push(range.setting)
+  }
+  lock(car.ranges.diffPower, "power", 1 / 100)
+  lock(car.ranges.diffPreload, "preload", 1)
+
   return {
-    car: { ...car, gears, final: choose(car.final, "FINAL_RATIO"), brakes, wings, suspension },
+    car: {
+      ...car,
+      gears,
+      final: choose(car.final, "FINAL_RATIO"),
+      brakes,
+      wings,
+      suspension,
+      ...(diff ? { diff } : {}),
+    },
     unread,
   }
 }

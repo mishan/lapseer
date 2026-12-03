@@ -150,13 +150,26 @@ export interface Car {
   /** Liters aboard by default and at most; CONSUMPTION, where given, burns rpm x throttle x it / 1000 liters a second. */
   fuel: { liters: number; max: number; consumption?: number }
   /** What the setup lets a driver choose of the brake balance (in percent at the front) and the fuel. */
-  ranges: { frontBias?: Range; fuel?: Range; arbFront?: Range; arbRear?: Range }
+  ranges: {
+    frontBias?: Range
+    fuel?: Range
+    arbFront?: Range
+    arbRear?: Range
+    diffPower?: Range
+    diffPreload?: Range
+  }
   /** Share of the weight on the front axle. */
   frontWeight: number
   wheelbase: number
   /** Meters above the ground, from the wheels' radius and their offset below it (`BASEY`). */
   cgHeight: number
   drive: "FWD" | "RWD" | "AWD"
+  /**
+   * A two-wheel-drive car's differential ([DIFFERENTIAL]): the share of the
+   * drive torque it can lock across the driven wheels, and the torque it
+   * always locks, N m. None reads as locked: each tire pulls with its own grip.
+   */
+  diff?: { power: number; preload: number }
   /** Torque by rpm before any boost, the limiter, idle, and the turbos that boost it. */
   engine: { torque: Lut; limiter: number; idle: number; turbos: Turbo[]; inertia: number }
   /** Of the gearbox's turning parts, kg m^2; counted as turning with the engine. */
@@ -518,6 +531,20 @@ export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array
     return s
   }
   const drive = str("drivetrain.ini", "TRACTION", "TYPE")
+  let diff: Car["diff"]
+  // All-wheel drive's differentials aren't modeled, so there's nothing to read.
+  if (!drive?.startsWith("AWD")) {
+    if (["POWER", "PRELOAD"].every((k) => str("drivetrain.ini", "DIFFERENTIAL", k) !== undefined)) {
+      const power = num("drivetrain.ini", "DIFFERENTIAL", "POWER")
+      const preload = num("drivetrain.ini", "DIFFERENTIAL", "PRELOAD")
+      if (!(power >= 0 && preload >= 0))
+        fail("drivetrain.ini has a differential locking less than none")
+      diff = { power, preload }
+    } else
+      warn(
+        "drivetrain.ini has no usable [DIFFERENTIAL] POWER and PRELOAD; the driven tires pull as if locked",
+      )
+  }
   const tires = { front: tire("FRONT"), rear: tire("REAR") }
   for (const [axle, t] of Object.entries(tires)) {
     if (!(t.rate > 0)) fail(`tyres.ini has a ${axle} tire with a RATE of ${t.rate}`)
@@ -572,6 +599,8 @@ export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array
       ...(valued("FUEL") ? { fuel: valued("FUEL")! } : {}),
       ...(range("ARB_FRONT") ? { arbFront: range("ARB_FRONT")! } : {}),
       ...(range("ARB_REAR") ? { arbRear: range("ARB_REAR")! } : {}),
+      ...(valued("DIFF_POWER") ? { diffPower: valued("DIFF_POWER")! } : {}),
+      ...(valued("DIFF_PRELOAD") ? { diffPreload: valued("DIFF_PRELOAD")! } : {}),
     },
     frontWeight: num("suspensions.ini", "BASIC", "CG_LOCATION"),
     wheelbase: num("suspensions.ini", "BASIC", "WHEELBASE"),
@@ -582,6 +611,7 @@ export function carFromFiles(name: string, given: ReadonlyMap<string, Uint8Array
         : drive?.startsWith("AWD")
           ? "AWD"
           : fail(`drivetrain.ini has a drive type this doesn't know: ${drive}`),
+    ...(diff ? { diff } : {}),
     engine: {
       torque: curve(
         str("engine.ini", "HEADER", "POWER_CURVE") ?? fail("engine.ini names no POWER_CURVE"),

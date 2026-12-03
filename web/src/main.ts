@@ -1140,7 +1140,30 @@ function failure(run: Extract<State["run"], { kind: "failed" }>) {
 
 const header = app.querySelector("header")!
 /** The whole page again, with focus kept on the control that had it. */
+// A redraw replaces every element, so one between a press and its release
+// would take the pressed button away and lose the click: wait for the click.
+let pressed = false
+let owed = false
+document.addEventListener(
+  "pointerdown",
+  () => {
+    pressed = true
+  },
+  true,
+)
+// The click follows the release in the same task, so a timeout runs after it.
+// A window losing focus mid-press may never see the release.
+const release = () =>
+  setTimeout(() => {
+    pressed = false
+    if (owed) render()
+  })
+for (const done of ["pointerup", "pointercancel"]) document.addEventListener(done, release, true)
+window.addEventListener("blur", release)
+
 function render() {
+  owed = pressed
+  if (pressed) return
   const focused = (document.activeElement as HTMLElement | null)?.dataset.id
   app.replaceChildren(
     header,

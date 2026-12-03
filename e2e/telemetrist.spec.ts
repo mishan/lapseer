@@ -544,8 +544,6 @@ test.describe("compares with the driver's own setup, where telemetrist hands it 
     await expect(
       page.getByRole("img", { name: /^Seconds ahead of your setup quali,/ }),
     ).toBeVisible()
-    // Saved once the charts are drawn: their arrival redraws the page, and a click mid-redraw is lost.
-    await expect(page.locator(".why")).toBeVisible()
     await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
     await expect(shown(page, "Saved lapseer")).toBeVisible()
     expect(fake.posts.at(-1)).toMatchObject({ base: "quali" })
