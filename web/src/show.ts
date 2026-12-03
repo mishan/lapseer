@@ -7,13 +7,18 @@ export interface Row {
   value: string
   /** Seconds a lap this choice gains over the car's own; none for fuel. */
   worth?: number
+  /** The car's own value, which `worth` is against, isn't one its setup offers. */
+  unoffered?: true
 }
 
 const ratio = (r: number | undefined) => (r === undefined ? "" : ` (${r.toFixed(3)})`)
 
 export function rows(p: Plan): Row[] {
   const out: Row[] = []
-  const worth = (key: string) => (p.worth[key] === undefined ? {} : { worth: p.worth[key] })
+  const worth = (key: string) =>
+    p.worth[key] === undefined
+      ? {}
+      : { worth: p.worth[key], ...(p.unoffered?.includes(key) ? { unoffered: true as const } : {}) }
   if (p.gearSet !== undefined)
     out.push({ setting: "Gear set", value: `set ${p.gearSet}`, ...worth("gearSet") })
   const ordered = Object.entries(p.values).sort(

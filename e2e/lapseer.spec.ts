@@ -388,3 +388,17 @@ test("keeps focus on the control in use, and announces the result", async ({ pag
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id),
   ).toBe("length")
 })
+
+test("marks a worth taken against a value of the car's its setup doesn't offer", async ({
+  page,
+}) => {
+  await search(page, "offgrid")
+  await expect(page.locator("tbody tr", { hasText: "Final drive" })).toContainText(" s *")
+  await expect(
+    shown(page, "Against the car's own value, which its setup doesn't offer"),
+  ).toBeVisible()
+  await pickCar(page, "touring")
+  await find(page).click()
+  await expect(page.locator(".lap")).toBeVisible()
+  await expect(shown(page, "Against the car's own value")).toHaveCount(0)
+})

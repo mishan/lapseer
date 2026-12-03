@@ -30,3 +30,16 @@ it.each([
 ])("writes a lap of %d s as %s, rounding across the minute", (seconds, shown) => {
   expect(lap(seconds)).toBe(shown)
 })
+
+it("marks a worth taken against a value of the car's the setup doesn't offer", () => {
+  const plan = {
+    values: { FINAL_GEAR_RATIO: 0, FRONT_BIAS: 79 },
+    ratios: { gears: [], final: 4.18 },
+    worth: { FINAL_GEAR_RATIO: -0.037, FRONT_BIAS: 0.15 },
+    unoffered: ["FINAL_GEAR_RATIO"],
+  } as unknown as Plan
+  expect(rows(plan)).toEqual([
+    { setting: "Final drive", value: "choice 0 (4.180)", worth: -0.037, unoffered: true },
+    { setting: "Brake balance", value: "79% front", worth: 0.15 },
+  ])
+})
