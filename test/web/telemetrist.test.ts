@@ -110,6 +110,14 @@ describe("telemetrist's interface", () => {
     await expect(c.line("plain")).rejects.toThrow("plain has no racing line (ai/fast_lane.ai)")
   })
 
+  it("reads one of the driver's setups by its name as listed, spaces and all", async () => {
+    const get = serve({
+      "v1/setup/volvo/rt_daytona/race%20v8": ok({ name: "race v8", text: "[CAR]\r\nMODEL=volvo" }),
+    })
+    expect(await client(get).setup("volvo", "rt_daytona", "race v8")).toBe("[CAR]\r\nMODEL=volvo")
+    await expect(client(serve({})).setup("volvo", "rt_daytona", "gone")).rejects.toThrow()
+  })
+
   it("knows a car without ranges, which telemetrist won't save for", async () => {
     const c = client(serve({ "v1/ranges/volvo": ok({ ranges: [] }) }))
     expect(await c.hasRanges("volvo")).toBe(true)

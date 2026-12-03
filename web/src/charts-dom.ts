@@ -1,11 +1,11 @@
 /**
  * The result's charts, drawn as inline SVG: a curve per setting, the settings
- * ranked by what's at stake, and the gap to the car's own setup round the lap.
+ * ranked by what's at stake, and the gap to the setup compared with round the lap.
  * Every value a chart shows is also in its table, and reachable by keyboard.
  */
 
 import type { Curve, GapPoint } from "../../src/explain.js"
-import { type CurveChart, curveChart, gapChart, stakes, tick, ticks } from "./charts.js"
+import { type CurveChart, curveChart, flat, gapChart, stakes, tick, ticks } from "./charts.js"
 
 const SVG = "http://www.w3.org/2000/svg"
 
@@ -188,8 +188,8 @@ function stakeFigure(curves: readonly Curve[]) {
   return figure
 }
 
-/** The time the found setup gains on the car's own, round the lap: ahead reads up. */
-function gapFigure(gap: readonly GapPoint[]) {
+/** The time the found setup gains on `against`, round the lap: ahead reads up. */
+function gapFigure(gap: readonly GapPoint[], against: string) {
   const points = gapChart(gap).map((p) => ({ km: p.km, gained: -p.seconds }))
   const [W, H, L, R, T, B] = [640, 180, 48, 64, 14, 28]
   const km = points.at(-1)?.km ?? 1
@@ -200,12 +200,9 @@ function gapFigure(gap: readonly GapPoint[]) {
   const x = (k: number) => L + (k / (km || 1)) * (W - L - R)
   const y = (v: number) => T + ((top - v) * (H - T - B)) / (top - bottom || 1)
   const figure = html("figure", "chart wide")
-  figure.append(html("figcaption", "", "Ahead of the car's own setup, round the lap"))
+  figure.append(html("figcaption", "", `Ahead of ${against}, round the lap`))
   const plot = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" })
-  plot.setAttribute(
-    "aria-label",
-    "Seconds ahead of the car's own setup, against distance round the lap",
-  )
+  plot.setAttribute("aria-label", `Seconds ahead of ${against}, against distance round the lap`)
   for (const v of ys) {
     plot.append(
       svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? "zero" : "grid" }),
@@ -264,7 +261,7 @@ function gapFigure(gap: readonly GapPoint[]) {
 }
 
 /** The tables behind the charts, for every value without hovering. */
-function tables(curves: readonly Curve[], gap: readonly GapPoint[]) {
+function tables(curves: readonly Curve[], gap: readonly GapPoint[], against: string) {
   const details = html("details", "chart-tables")
   details.append(html("summary", "", "The charts as tables"))
   for (const curve of curves) {
@@ -289,7 +286,7 @@ function tables(curves: readonly Curve[], gap: readonly GapPoint[]) {
     details.append(table)
   }
   const table = html("table")
-  table.append(html("caption", "", "Ahead of the car's own setup"))
+  table.append(html("caption", "", `Ahead of ${against}`))
   const head = html("tr")
   head.append(html("th", "", "Distance"), html("th", "num", "Ahead"))
   table.append(head)
@@ -305,11 +302,26 @@ function tables(curves: readonly Curve[], gap: readonly GapPoint[]) {
   return details
 }
 
-/** Why the setup is what it is: the three charts, and their tables. */
-export function whyCharts(curves: readonly Curve[], gap: readonly GapPoint[], tie: number) {
+/**
+ * Why the setup is what it is: the three charts, and their tables. `against`
+ * names what the gap is measured from, the car's own setup or the driver's.
+ */
+export function whyCharts(
+  all: readonly Curve[],
+  gap: readonly GapPoint[],
+  tie: number,
+  against: string,
+) {
+  const curves = all.filter((c) => !flat(c))
+  const still = all.filter(flat).map((c) => curveChart(c).name)
   const section = html("section", "why")
   section.append(html("h2", "", "Why these"))
-  section.append(stakeFigure(curves), gapFigure(gap))
+  if (curves.length > 0) section.append(stakeFigure(curves))
+  if (still.length > 0)
+    section.append(
+      html("p", "hint", `Made no difference here, whatever its value: ${still.join(", ")}.`),
+    )
+  section.append(gapFigure(gap, against))
   const grid = html("div", "curves")
   for (const curve of curves) grid.append(curveFigure(curve, tie))
   if (curves.length > 0)
@@ -321,6 +333,6 @@ export function whyCharts(curves: readonly Curve[], gap: readonly GapPoint[], ti
       ),
       grid,
     )
-  section.append(tables(curves, gap))
+  section.append(tables(curves, gap, against))
   return section
 }

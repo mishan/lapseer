@@ -4,6 +4,7 @@
  * the web app shows it. Bytes in, an answer out: no files, no Node APIs.
  */
 
+import { withBase } from "./base.js"
 import type { Calibration } from "./calibrate.js"
 import type { Car } from "./car.js"
 import { optimize, type SearchOptions } from "./search.js"
@@ -27,6 +28,8 @@ export interface PlanOptions {
   raceMinutes?: number
   /** The server's fuel rate, percent; 100 when absent. */
   fuelRate?: number
+  /** The driver's setup, a setup file's values by section: compared with, and kept to, in place of the car's default. */
+  base?: Record<string, number>
 }
 
 export interface Plan {
@@ -47,6 +50,11 @@ export interface Plan {
   assumptions: string[]
 }
 
+/** The car as the driver runs it, when the options give their setup. */
+export function theirs(car: Car, o: PlanOptions): { car: Car; unread: string[] } {
+  return o.base ? withBase(car, o.base) : { car, unread: [] }
+}
+
 /** The search's options for these: the calibration, the tow, fuel and ballast. */
 export function searchOptions(o: PlanOptions): SearchOptions {
   const { calibration } = o
@@ -62,12 +70,16 @@ export function searchOptions(o: PlanOptions): SearchOptions {
   }
 }
 
-export function plan(car: Car, track: LapTrack, trackName: string, o: PlanOptions = {}): Plan {
+export function plan(given: Car, track: LapTrack, trackName: string, o: PlanOptions = {}): Plan {
   const { calibration } = o
+  const { car, unread } = theirs(given, o)
   const found = optimize(car, track, searchOptions(o))
   const race = fuelFor(car, found.lap, found.towLap, o)
   const assumptions = [
     ...found.assumptions,
+    ...unread.map(
+      (key) => `your setup's ${key} isn't one the car offers; compared with the car's own`,
+    ),
     ...(calibration ? [] : ["uncalibrated: power, drag and grip as the car's files state them"]),
     ...(calibration
       ? [
@@ -185,14 +197,6 @@ export function mergeSetup(base: string, values: Record<string, number>): string
   const lines = parts.filter((_, i) => i % 2 === 0)
   const ends = parts.filter((_, i) => i % 2 === 1)
   const eol = ends[0] ?? "\n"
-  const code = (line: string) => {
-    let cut = line
-    for (const marker of [";", "//"]) {
-      const at = cut.indexOf(marker)
-      if (at >= 0) cut = cut.slice(0, at)
-    }
-    return cut.trim()
-  }
   let section: string | undefined
   const lastHead = new Map<string, number>()
   const valued = new Set<string>()
@@ -226,6 +230,33 @@ export function mergeSetup(base: string, values: Record<string, number>): string
   if (missing.length > 0 && text !== "" && !/[\r\n]$/.test(text)) text += eol
   for (const [key, value] of missing) text += `[${key}]${eol}VALUE=${value}${eol}`
   return text
+}
+
+/** A setup file's values by section, read as `mergeSetup` reads them. */
+export function readSetup(text: string): Record<string, number> {
+  const out: Record<string, number> = {}
+  let section: string | undefined
+  for (const line of text.split(/\r\n|\n|\r/)) {
+    const head = /^\[(.+)\]$/.exec(code(line))
+    if (head) section = head[1]!.trim().toUpperCase()
+    else if (section !== undefined && valueLine(line)) {
+      const raw = code(line.slice(line.indexOf("=") + 1))
+      // Number("") is 0: an empty value would read as the first choice.
+      const value = raw === "" ? Number.NaN : Number(raw)
+      if (Number.isFinite(value)) out[section] = value
+    }
+  }
+  return out
+}
+
+/** A line without its comment, after `;` or `//`. */
+function code(line: string) {
+  let cut = line
+  for (const marker of [";", "//"]) {
+    const at = cut.indexOf(marker)
+    if (at >= 0) cut = cut.slice(0, at)
+  }
+  return cut.trim()
 }
 
 /**

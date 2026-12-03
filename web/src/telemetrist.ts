@@ -147,6 +147,9 @@ export function client(get: Get, wait = WAIT) {
     },
     setups: async (car: string, track: string) =>
       (await json<{ setups: string[] }>(`v1/setups/${part(car)}/${part(track)}`)).setups,
+    /** One of the driver's setups, as its file's text: telemetrist with the feature "setup" only. */
+    setup: async (car: string, track: string, name: string) =>
+      (await json<{ text: string }>(`v1/setup/${part(car)}/${part(track)}/${part(name)}`)).text,
     save: async (request: {
       car: string
       track: string

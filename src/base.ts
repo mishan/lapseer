@@ -1,0 +1,66 @@
+/**
+ * A car as the driver runs it: a saved setup's gearing, brake balance and
+ * wings as the car's own, so the search compares with the setup they race,
+ * keeps to it where a choice gains nothing, and measures the gap from it.
+ */
+
+import type { Car, Range, RatioSetting } from "./car.js"
+
+/** On one of the range's steps, as the search offers them; float noise allowed. */
+const offered = (r: Range, v: number) => {
+  const steps = (v - r.min) / r.step
+  return v >= r.min && v <= r.max && Math.abs(steps - Math.round(steps)) < 1e-6
+}
+
+/**
+ * The car with `values`, a setup file's by section, as its own. A value that
+ * names no choice the car offers is left as the car's own and listed in
+ * `unread`, so the comparison says what it couldn't take.
+ */
+export function withBase(car: Car, values: Record<string, number>): { car: Car; unread: string[] } {
+  const unread: string[] = []
+  const choose = (s: RatioSetting, key: string): RatioSetting => {
+    const v = values[key]
+    // A setting the setup can't change, as wings and balance without a range are.
+    if (v === undefined || !s.setting) return s
+    const c = s.choices[v]
+    if (!Number.isInteger(v) || !c) {
+      unread.push(key)
+      return s
+    }
+    return { ...s, own: c.ratio, default: v, snapped: false }
+  }
+
+  let gears = car.gears
+  if (gears.kind === "each")
+    gears = { ...gears, gears: gears.gears.map((g, i) => choose(g, `INTERNAL_GEAR_${i + 2}`)) }
+  else if (values.GEARSET !== undefined) {
+    const at = gears.sets.findIndex((s) => s.setting === values.GEARSET)
+    if (at < 0) unread.push("GEARSET")
+    else gears = { ...gears, own: gears.sets[at]!.ratios, default: at, snapped: false }
+  }
+
+  let brakes = car.brakes
+  const bias = car.ranges.frontBias
+  const percent = bias && values[bias.setting]
+  if (bias && percent !== undefined) {
+    if (offered(bias, percent)) brakes = { ...brakes, frontShare: percent / 100 }
+    else unread.push(bias.setting)
+  }
+
+  const wings = car.wings.map((w) => {
+    const range = w.setting
+    const angle = range && values[range.setting]
+    if (!range || angle === undefined) return w
+    if (!offered(range, angle)) {
+      unread.push(range.setting)
+      return w
+    }
+    return { ...w, angle }
+  })
+
+  return {
+    car: { ...car, gears, final: choose(car.final, "FINAL_RATIO"), brakes, wings },
+    unread,
+  }
+}

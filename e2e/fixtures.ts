@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { carFromFiles } from "../src/car.js"
 import { explain } from "../src/explain.js"
-import { fileValues, mergeSetup, type PlanOptions, plan } from "../src/plan.js"
+import { fileValues, mergeSetup, type PlanOptions, plan, readSetup } from "../src/plan.js"
 import { trackFromLine } from "../src/track.js"
 import { pack } from "../test/support/acd.js"
 import { CAR } from "../test/support/car-files.js"
@@ -72,6 +72,8 @@ export function content() {
   put("setups/base.ini", BASE)
   put("setups/base-packed.ini", BASE.replace("MODEL=touring", "MODEL=packed"))
   put("setups/other.ini", BASE.replace("MODEL=touring", "MODEL=other_car"))
+  put("setups/winged.ini", `${BASE}[WING_1]\r\nVALUE=5\r\n`)
+  put("setups/notes.ini", "[NOTES]\r\nVALUE=1\r\n")
   return {
     root,
     car: (name: string) => join(root, "cars", name),
@@ -79,6 +81,9 @@ export function content() {
     setup: (name: string) => join(root, "setups", name),
   }
 }
+
+/** The values of the base setup saved for `car`, as the page reads them to compare with. */
+export const baseValues = (car: string) => readSetup(BASE.replace("MODEL=touring", `MODEL=${car}`))
 
 /** What the engine answers in Node for the touring car on the ring, and the setup it saves. */
 export function expected(car: string, track: string, options: PlanOptions = {}, on = line) {

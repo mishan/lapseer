@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs"
 import { expect, type Page, type Route, test } from "@playwright/test"
 
-import { fileValues } from "../src/plan.js"
+import { fileValues, readSetup } from "../src/plan.js"
 import { lap } from "../web/src/show.js"
-import { expected, files, line, shortLine } from "./fixtures.js"
+import { BASE, expected, files, line, shortLine } from "./fixtures.js"
 import { pack } from "../test/support/acd.js"
 
 /**
@@ -29,6 +29,13 @@ interface Fake {
   setupsDelay?: number
   /** Setups lists answered so far. */
   listed: number
+  /** Each saved setup's text, by name, for interface 1.1's read; a failure status, or a delay. */
+  texts?: Record<string, string>
+  readFail?: number
+  readDelay?: number
+  /** Milliseconds before a read is answered, by car; and the reads answered. */
+  readDelayFor?: Record<string, number>
+  read?: number
 }
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64")
@@ -106,6 +113,17 @@ async function telemetrist(page: Page, change: Partial<Fake> = {}) {
       return fake.setupsFail
         ? json(route, { error: "the setups folder can't be read" }, fake.setupsFail)
         : json(route, { setups: [...(fake.saved[rest.join("/")] ?? []), ...fake.setups] })
+    if (what === "setup" && route.request().method() === "GET") {
+      const delay = fake.readDelayFor?.[rest[0]!] ?? fake.readDelay
+      if (delay) await new Promise((r) => setTimeout(r, delay))
+      fake.read = (fake.read ?? 0) + 1
+      const text = fake.texts?.[rest[2]!]
+      if (fake.readFail)
+        return json(route, { error: "the setups folder can't be read" }, fake.readFail)
+      return text === undefined
+        ? json(route, { error: "No saved setup of that name for this car and track." }, 404)
+        : json(route, { name: rest[2], text })
+    }
     if (what === "setup") {
       const post = route.request().postDataJSON() as { car: string; track: string; name: string }
       // As write_setup does: a name already written there is refused.
@@ -179,7 +197,7 @@ test("searches the layout chosen, and saves under its track's own folder", async
   await expect(page.locator(".lap")).toHaveText(
     lap(expected("touring", "tri/short", {}, shortLine).plan.lapTime),
   )
-  await page.locator('[data-id="base"]').selectOption("quali")
+  await page.locator('[data-id="over"]').selectOption("quali")
   await page.locator('[data-id="name"]').fill("Short.ini")
   await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
   await expect(shown(page, "Saved Short")).toBeVisible()
@@ -393,10 +411,10 @@ test("starts the next save from the base the driver chose, not from the setup it
   await page.goto("./")
   await choose(page, "touring", "ring")
   await find(page).click()
-  await page.locator('[data-id="base"]').selectOption("quali")
+  await page.locator('[data-id="over"]').selectOption("quali")
   await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
   await expect(shown(page, "Saved lapseer")).toBeVisible()
-  await expect(page.locator('[data-id="base"] option').first()).toHaveText("lapseer")
+  await expect(page.locator('[data-id="over"] option').first()).toHaveText("lapseer")
   await page.locator('[data-id="name"]').fill("second")
   await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
   await expect(shown(page, "Saved second")).toBeVisible()
@@ -451,9 +469,9 @@ test("keeps a base chosen while the setups are being looked up again", async ({ 
   await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
   // Only once the refresh is out, so it began before this choice.
   await expect.poll(lookups).toBeGreaterThan(asked)
-  await page.locator('[data-id="base"]').selectOption("race")
+  await page.locator('[data-id="over"]').selectOption("race")
   await expect.poll(() => fake.listed).toBeGreaterThan(before)
-  await expect(page.locator('[data-id="base"]')).toHaveValue("race")
+  await expect(page.locator('[data-id="over"]')).toHaveValue("race")
 })
 
 test("keeps saving one at a time when a lookup lands during a save", async ({ page }) => {
@@ -472,4 +490,175 @@ test("keeps saving one at a time when a lookup lands during a save", async ({ pa
   await expect.poll(() => fake.listed).toBeGreaterThan(listed)
   await expect(page.locator('[data-id="save"]')).toBeDisabled()
   expect(fake.posts).toHaveLength(2)
+})
+
+test.describe("compares with the driver's own setup, where telemetrist hands it over", () => {
+  // Wings the car's default doesn't run, each laps the ring its own time.
+  const RACE = `${BASE}[WING_1]\r\nVALUE=5\r\n`
+  const QUALI = `${BASE}[WING_1]\r\nVALUE=8\r\n`
+  const reads = {
+    hello: {
+      api: { "1": 1 },
+      features: ["cars", "tracks", "car", "line", "ranges", "setups", "setup", "save"],
+      acFound: true,
+    },
+    texts: { race: RACE, quali: QUALI },
+  }
+  const gained = (p: { baselineLapTime: number; lapTime: number }) =>
+    (p.baselineLapTime - p.lapTime).toFixed(3)
+
+  test("compares with the setup saved last, searches from it, and saves over it", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, reads)
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+    await find(page).click()
+    const want = expected("touring", "ring", { base: readSetup(RACE) })
+    expect(want.plan.baselineLapTime).not.toBeCloseTo(
+      expected("touring", "ring").plan.baselineLapTime,
+      6,
+    )
+    await expect(page.locator(".lap")).toHaveText(lap(want.plan.lapTime))
+    await expect(shown(page, `${gained(want.plan)} s faster than your setup race`)).toBeVisible()
+    await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+    await expect(shown(page, "Saved lapseer")).toBeVisible()
+    expect(fake.posts.at(-1)).toMatchObject({ base: "race", values: fileValues(want.plan) })
+    expect(fake.asked).toContain("GET setup/touring/ring/race")
+  })
+
+  test("compares with another of the driver's setups, or with none, as chosen", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, reads)
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+    await page.locator('[data-id="yours"]').selectOption("quali")
+    await expect(find(page)).toBeEnabled()
+    await find(page).click()
+    const quali = expected("touring", "ring", { base: readSetup(QUALI) })
+    await expect(page.locator(".lap")).toHaveText(lap(quali.plan.lapTime))
+    await expect(shown(page, `faster than your setup quali`)).toBeVisible()
+    await expect(
+      page.getByRole("img", { name: /^Seconds ahead of your setup quali,/ }),
+    ).toBeVisible()
+    // Saved once the charts are drawn: their arrival redraws the page, and a click mid-redraw is lost.
+    await expect(page.locator(".why")).toBeVisible()
+    await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+    await expect(shown(page, "Saved lapseer")).toBeVisible()
+    expect(fake.posts.at(-1)).toMatchObject({ base: "quali" })
+    await page.locator('[data-id="yours"]').selectOption("")
+    await expect(page.locator(".lap")).toHaveCount(0)
+    await find(page).click()
+    const own = expected("touring", "ring")
+    await expect(page.locator(".lap")).toHaveText(lap(own.plan.lapTime))
+    await expect(shown(page, `${gained(own.plan)} s faster than the car's own setup`)).toBeVisible()
+  })
+
+  test("waits for the setup before searching, so the answer is against it", async ({ page }) => {
+    await telemetrist(page, { ...reads, readDelay: 1500 })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(find(page)).toBeDisabled()
+    await expect(shown(page, "Reading your setup…")).toBeVisible()
+    await expect(find(page)).toBeEnabled()
+    await find(page).click()
+    await expect(shown(page, "faster than your setup race")).toBeVisible()
+  })
+
+  test("says when telemetrist can't hand the setup over, and compares with the car's own", async ({
+    page,
+  }) => {
+    await telemetrist(page, { ...reads, readFail: 500 })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(shown(page, "telemetrist couldn't hand over race")).toBeVisible()
+    await find(page).click()
+    await expect(page.locator(".lap")).toHaveText(lap(expected("touring", "ring").plan.lapTime))
+    await expect(shown(page, "faster than the car's own setup")).toBeVisible()
+  })
+
+  test("compares with the new track's setup, not the last track's, when the track changes", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, { ...reads, setups: ["quali", "race"] })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("quali")
+    await page.locator('[data-id="yours"]').selectOption("race")
+    await page.getByLabel("Track", { exact: true }).selectOption("tri/oval")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("quali")
+    expect(fake.asked).toContain("GET setup/touring/tri/quali")
+  })
+
+  test("holds the search while any setup is still being read, after a car change too", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, { ...reads, readDelayFor: { touring: 800, packed: 4000 } })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(find(page)).toBeDisabled()
+    await page.getByLabel("Car", { exact: true }).selectOption("packed")
+    // The first car's setup arrives while the second's is still on its way.
+    await expect.poll(() => fake.read).toBe(1)
+    await expect(find(page)).toBeDisabled()
+    await expect(find(page)).toBeEnabled({ timeout: 8000 })
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+  })
+
+  test("keeps the setup chosen across another layout of the same track", async ({ page }) => {
+    const fake = await telemetrist(page, reads)
+    await page.goto("./")
+    await choose(page, "touring", "tri/oval")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+    await page.locator('[data-id="yours"]').selectOption("quali")
+    await expect(find(page)).toBeEnabled()
+    const asked = fake.asked.length
+    await page.getByLabel("Track", { exact: true }).selectOption("tri/short")
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("quali")
+    expect(fake.asked.slice(asked).filter((a) => a.startsWith("GET setup/"))).toEqual([])
+  })
+
+  test("compares with a setup saved in the garage once the driver checks again", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, { ...reads, setups: [] })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await find(page).click()
+    await expect(page.locator(".lap")).toBeVisible()
+    fake.setups = ["race"]
+    await page.locator('[data-id="lookup"]').click()
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+  })
+
+  test("says when the setup compared with is gone, and what it writes over instead", async ({
+    page,
+  }) => {
+    const fake = await telemetrist(page, reads)
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await page.locator('[data-id="yours"]').selectOption("quali")
+    await expect(find(page)).toBeEnabled()
+    await find(page).click()
+    await expect(page.locator(".why")).toBeVisible()
+    fake.setups = ["race"]
+    await page.getByRole("button", { name: "Save to Assetto Corsa" }).click()
+    await expect(
+      shown(page, "quali is no longer among your setups, so LapSeer writes these over"),
+    ).toBeVisible()
+  })
+
+  test("holds the search until the setups are listed and the one to compare with is read", async ({
+    page,
+  }) => {
+    await telemetrist(page, { ...reads, setupsDelay: 1500 })
+    await page.goto("./")
+    await choose(page, "touring", "ring")
+    await expect(find(page)).toBeDisabled()
+    await expect(page.locator('[data-id="yours"]')).toHaveValue("race")
+    await expect(find(page)).toBeEnabled()
+  })
 })
